@@ -59,7 +59,7 @@ private let url = URL(string: "http://127.0.0.1:8081/v1")!
     #expect(unreachable == "연결 거부 — 로컬 LLM 서버가 실행 중이 아님 (http://127.0.0.1:8081/v1)")
 }
 
-@Test(arguments: [FallbackReason.noRefiner, .truncated, .emptyResult])
+@Test(arguments: [FallbackReason.noRefiner, .truncated, .emptyResult, .notTranslated])
 func reasonsThatAreSelfExplanatoryHaveNoCause(reason: FallbackReason) {
     let cause = fallbackCause(
         reason: reason, timeout: .seconds(5), serverReachable: true,

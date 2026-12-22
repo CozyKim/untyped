@@ -109,9 +109,9 @@ With LLM audio and voice commands enabled, audio is first transcribed verbatim a
 
 Settings → **음성 명령** has independent edit/submit toggles and one trigger phrase per line. Edit phrases match the beginning of speech; submit phrases match the whole utterance. Disable default-shortcut command recognition to dictate all speech as body text through the primary and target-app shortcuts.
 
-Settings → **전용 녹음 단축키** offers optional edit and literal-dictation recording keys, both unset initially. The edit key accepts instructions without an edit prefix and applies them to the current field; the literal key inserts even command words as body text and never automatically presses Return. Existing transcription/refinement settings still apply. There is no submit shortcut; use Enter.
+Settings → **전용 녹음 단축키** offers optional **AI 수정** (edit), **일반 받아쓰기 전용** (literal dictation) and **번역 전용** (translation) recording keys, all unset initially. The edit key accepts instructions without an edit prefix and applies them to the current field; the literal key inserts even command words as body text and never automatically presses Return. Existing transcription/refinement settings still apply. The translation key turns Korean speech into the language chosen under **번역할 언어** (English, Japanese or Simplified Chinese), dropping fillers and self-corrections. If the request fails or the reply is still mostly Korean, nothing is inserted, a notice says why, and the transcript is kept in the log. It ignores the custom system prompt and examples setting, never presses Return, and needs the refinement server even when Apple STT is used alone. There is no submit shortcut; use Enter.
 
-All four recording keys support a standalone modifier or a modifier/key chord (e.g. ⌘⇧E for edit and ⌘⇧D for literal dictation). Click **키 입력** and press the actual shortcut; a single modifier is captured on release with its left/right identity. Escape, Cancel or leaving Settings preserves the old value. Runtime recording shortcuts are suspended during capture and restored afterward. Click Save to persist the new binding. Chord key events are consumed, not typed into the focused app. Hold/tap-to-toggle works as with the existing key. Modifier-only combinations such as left Shift + right Command preserve each physical side and can coexist with contained standalone bindings; the more specific combination takes over a provisional held recording without starting a second microphone. Failed target-app promotions discard the provisional recording instead of inserting into the original field. Duplicate shortcuts and standalone-modifier/ordinary-key-chord overlaps are rejected: with a bare right Option binding, use chords without Option or change that bare binding to a chord. Ambiguous edit/submit phrases are also rejected. Command rules, shortcuts and prompts saved during a recording take effect from the next recording, preserving the initiating key's release. Old modifier-string configuration remains compatible; chords are encoded as objects containing `key` and `modifiers`.
+All five recording keys support a standalone modifier or a modifier/key chord (e.g. ⌘⇧E for edit and ⌘⇧D for literal dictation). Click **키 입력** and press the actual shortcut; a single modifier is captured on release with its left/right identity. Escape, Cancel or leaving Settings preserves the old value. Runtime recording shortcuts are suspended during capture and restored afterward. Click Save to persist the new binding. Chord key events are consumed, not typed into the focused app. Hold/tap-to-toggle works as with the existing key. Modifier-only combinations such as left Shift + right Command preserve each physical side and can coexist with contained standalone bindings; the more specific combination takes over a provisional held recording without starting a second microphone. Failed target-app promotions discard the provisional recording instead of inserting into the original field. Duplicate shortcuts and standalone-modifier/ordinary-key-chord overlaps are rejected: with a bare right Option binding, use chords without Option or change that bare binding to a chord. Ambiguous edit/submit phrases are also rejected. Command rules, shortcuts and prompts saved during a recording take effect from the next recording, preserving the initiating key's release. Old modifier-string configuration remains compatible; chords are encoded as objects containing `key` and `modifiers`.
 
 ## Configuration
 
@@ -137,6 +137,8 @@ Menu → **설정…** (Settings). Changes apply on **저장** (Save) without re
 | 음성으로 수정·보내기 | `voice_commands_enabled` | `true` | “수정, …” edits the field; standalone “보내” posts Return. Editing needs the refinement server |
 | 넣은 뒤 Return 누르기 | `press_return` | `false` | press Return after inserting (primary key) — sends the message in chat apps; in a terminal this runs the command |
 | 원본 삽입 때도 Return 누르기 | `press_return_on_fallback` | `false` | also press Return when the raw transcript was inserted (refinement failed); applies to both keys |
+| 번역 전용 단축키 | `translate_hotkey` | *(absent = off)* | records and inserts a translation; turned off if it conflicts with another key |
+| 번역할 언어 | `translate_target` | `en` | `en`, `ja` or `zh-Hans`; any other value reads as `en` |
 | 앱으로 보내기 단축키 | `target_app_hotkey` | *(absent = off)* | second standalone modifier; must differ from `hotkey` |
 | 대상 앱 | `target_app_bundle_id` | *(absent)* | bundle ID of the app to send to, chosen with a file picker in Settings |
 | 앱으로 보내기 · 넣은 뒤 Return 누르기 | `target_app_press_return` | `false` | press Return after inserting into the target app |
@@ -163,6 +165,8 @@ The `입력:` line records the destination and send result in the same entry. `�
 Ordinary text fields and terminals/TUIs use the same send path, without receipt polling or timeout warnings. After pasting, the app allows 0.2 seconds for event handling before posting any configured Return. Send-to-app returns to the original app after sending. Dictated text stays on the clipboard so a delayed paste reads the new text. The original clipboard is restored only on a pre-paste failure; text is never resent automatically. Contextual partial edits are the explicit exception: they verify the exact expected field value before applying another range and restore the clipboard after confirmation.
 
 The header carries the recording length; the `소요:` line right under it says where the time after key-up went, per path. `apple`: `STT` is from key-up to the final on-device transcript, `다듬기` is the LLM refinement round trip (on a timeout or error, how long was waited before falling back). `llm_audio`: a single `오디오 다듬기` figure, because transcription and refinement are one request. The line is only present for dictations logged by this version — older entries keep their shape.
+
+Entries recorded with the edit or translation key carry a `모드:` line under the header, e.g. `모드: 번역 → 영어`. A failed translation keeps the transcript that was not inserted in its `STT :` line.
 
 When the raw transcript was inserted instead, a `원인:` line under the timing says why — the local LLM server was not running (connection refused), the model was still loading (cold start: the warm-up request sent on key-down had not returned), the server answered but too slowly, or an HTTP error:
 
@@ -222,6 +226,7 @@ Sources/Untyped/
               KeepAlive.swift          interval choices + the loop that touches the model so its idle TTL restarts
               OpenAICompatibleRefiner.swift   refine text, or refine audio in one request, on the same server
               PromptSpec.swift         system prompt and examples passed with each request
+              TranslationPrompt.swift  target languages, translation rules and examples, still-Korean reply check
               RefinementPrompt.swift   4 rules + glossary + 8 few-shot pairs; text or audio as the final turn
               MultipartChatMessage.swift  chat message whose content is a string or `input_audio`/`text` parts
   Output/     TextInserter.swift       clipboard write → ⌘V → optional Return (restore only on pre-paste failure)
@@ -235,6 +240,14 @@ Dependencies point one way: `App → Core → { Input, Transcribe, Refine, Outpu
 
 ```sh
 swift test
+```
+
+After changing a prompt or its examples, print a result table from the configured server. There is no pass mark; read it and judge. Only the sample sentences in the script are sent.
+
+```bash
+./Scripts/evaluate-prompts.sh            # dictation and translation, about a minute
+./Scripts/evaluate-prompts.sh translate  # translation only
+MODEL=<model name> ./Scripts/evaluate-prompts.sh
 ```
 
 Covered: state-machine transitions, RMS, config round-trip / legacy-file compatibility / file permissions, hotkey matching, prompt composition, fallback policy, log entry format including the timing line, the Keep Alive request payload (against a stubbed `URLProtocol`) and scheduler (interval, skip-while-busy, no overlap, failure record and retry, stop/restart, nothing sent when off), and that the transcriber does not hang on empty audio input. Audio capture, global key events, text insertion, the overlay and login-item registration depend on system permissions, hardware and the `.app` bundle and are verified by hand.

@@ -5,8 +5,9 @@ struct ModeExecution: Sendable {
         /// raw가 nil이면 오디오를 한 요청으로 다듬어 원문이 없다.
         case insert(RefineOutcome, raw: String?)
         case command(VoiceCommand, raw: String)
-        /// 넣을 것이 없다. 원문을 얻기 전에 실패한 경우다.
-        case failed(FallbackReason)
+        /// 넣을 것이 없다. raw는 로그에 남길 원문이다. 번역에 실패했을 때만 있고, 원문을 얻기 전에
+        /// 실패했으면 nil이다.
+        case failed(FallbackReason, raw: String?)
     }
 
     let result: Result
@@ -22,23 +23,23 @@ struct ModeExecutor: Sendable {
     /// 요청마다 따로 적용한다.
     let timeout: Duration
 
-    /// Apple 전사 두 경로. refinesText가 false면 LLM을 부르지 않는다.
+    /// Apple 전사 두 경로. refinesText가 false면 다듬지 않는다. 번역은 이 값과 상관없이 요청한다.
     func run(transcript: String, transcription: Duration, refinesText: Bool) async -> ModeExecution {
         if let command = mode.command(for: transcript) {
             return ModeExecution(
                 result: .command(command, raw: transcript), timing: .appleOnly(transcription: transcription)
             )
         }
-        guard refinesText else {
+        guard refinesText || mode.requiresLLM else {
             return ModeExecution(
                 result: .insert(.transcribed(transcript), raw: transcript),
                 timing: .appleOnly(transcription: transcription)
             )
         }
         let startedAt = ContinuousClock.now
-        let outcome = await refine(transcript)
+        let result = await refineOrTranslate(transcript)
         return ModeExecution(
-            result: .insert(outcome, raw: transcript),
+            result: result,
             timing: .apple(transcription: transcription, refinement: .now - startedAt)
         )
     }
@@ -58,15 +59,32 @@ struct ModeExecutor: Sendable {
         }
         switch response {
         case .failed(let reason):
-            return .failed(reason)
+            return .failed(reason, raw: nil)
         case .text(let text):
             guard mode.needsRawTranscript else { return .insert(.refined(text), raw: nil) }
             if let command = mode.command(for: text) { return .command(command, raw: text) }
-            return .insert(await refine(text), raw: text)
+            return await refineOrTranslate(text)
         }
     }
 
-    private func refine(_ transcript: String) async -> RefineOutcome {
-        await refineOrFallback(transcript, using: refiner, prompt: mode.prompt, timeout: timeout)
+    /// 명령이 아닌 전사문을 다듬거나 번역한다. 다듬기는 실패하면 원문을 넣지만 번역은 넣지 않는다 —
+    /// 외국어를 기다리는 상대에게 한국어가 들어가면 안 된다.
+    private func refineOrTranslate(_ transcript: String) async -> ModeExecution.Result {
+        switch mode.task {
+        case .dictate, .edit:
+            let outcome = await refineOrFallback(transcript, using: refiner, prompt: mode.prompt, timeout: timeout)
+            return .insert(outcome, raw: transcript)
+        case .translate:
+            let response = await requestLLMText(timeout: timeout) {
+                try await refiner.refine(transcript, prompt: mode.prompt)
+            }
+            switch response {
+            case .failed(let reason):
+                return .failed(reason, raw: transcript)
+            case .text(let text):
+                guard !TranslationPrompt.isUntranslated(text, source: transcript) else { return .failed(.notTranslated, raw: transcript) }
+                return .insert(.refined(text), raw: transcript)
+            }
+        }
     }
 }

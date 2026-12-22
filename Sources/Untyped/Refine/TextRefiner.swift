@@ -49,17 +49,23 @@ enum FallbackReason: Equatable, Sendable {
     case timeout
     case truncated
     case emptyResult
+    /// 번역 요청에 한국어가 그대로 돌아왔다. 번역에서만 생긴다.
+    case notTranslated
     /// 요청 자체가 실패했다. detail은 로그용이다 — 연결 거부인지, HTTP 상태인지, 응답 형식인지를
     /// 남겨야 "서버 오류"가 서버가 꺼진 것인지 응답이 이상한 것인지 나중에 가릴 수 있다.
     case failed(detail: String)
 
-    var label: String {
+    var label: String { label(for: "다듬기") }
+
+    /// work는 실패한 일의 이름이다("다듬기", "번역").
+    func label(for work: String) -> String {
         switch self {
-        case .noRefiner: "다듬기 없음"
-        case .timeout: "다듬기 시간 초과"
+        case .noRefiner: "\(work) 없음"
+        case .timeout: "\(work) 시간 초과"
         case .truncated: "최대 토큰 초과"
-        case .emptyResult: "다듬기 결과 없음"
-        case .failed: "다듬기 서버 오류"
+        case .emptyResult: "\(work) 결과 없음"
+        case .notTranslated: "번역되지 않음"
+        case .failed: "\(work) 서버 오류"
         }
     }
 }

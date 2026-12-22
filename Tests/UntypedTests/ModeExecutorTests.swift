@@ -53,9 +53,11 @@ private func executor(
 }
 
 private let wav = Data([1, 2, 3])
+private let translation = "refine:" + TranslationPrompt.spec(for: .english).system
 
 private extension DictationTiming {
     var isLLMAudio: Bool { if case .llmAudio = self { true } else { false } }
+    var isApple: Bool { if case .apple = self { true } else { false } }
 }
 
 struct ModeExecutorTests {
@@ -136,7 +138,7 @@ struct ModeExecutorTests {
     }
 
     @Test func firstAudioRequestFailureInsertsNothing() async {
-        let failed = ModeExecution.Result.failed(.failed(detail: "HTTP 400"))
+        let failed = ModeExecution.Result.failed(.failed(detail: "HTTP 400"), raw: nil)
 
         let twoStep = FakeLLM(transcribe: .failure(.badStatus(400)))
         let transcription = await executor(twoStep).run(wav: wav)
@@ -149,5 +151,68 @@ struct ModeExecutorTests {
         #expect(refinement.result == failed)
         #expect(refinement.timing.isLLMAudio)
         #expect(oneStep.requests == ["refineAudio:규칙"])
+    }
+
+    // MARK: - 번역
+
+    @Test func translationNeedsTheServerEvenWithoutRefinement() async {
+        let llm = FakeLLM(refine: .success("Send."))
+        let execution = await executor(llm, route: .translate)
+            .run(transcript: "보내", transcription: .seconds(1), refinesText: false)
+        #expect(execution.result == .insert(.refined("Send."), raw: "보내"))
+        #expect(execution.timing.isApple)
+        #expect(llm.requests == [translation])
+    }
+
+    @Test func failedTranslationNeverInsertsKorean() async {
+        let llm = FakeLLM(refine: .failure(.badStatus(500)))
+        let execution = await executor(llm, route: .translate)
+            .run(transcript: "원문", transcription: .seconds(1), refinesText: true)
+        #expect(execution.result == .failed(.failed(detail: "HTTP 500"), raw: "원문"))
+        #expect(execution.timing.isApple)
+    }
+
+    @Test func koreanReplyIsNotInserted() async {
+        let llm = FakeLLM(refine: .success("회의실을 잡아줘"))
+        let execution = await executor(llm, route: .translate)
+            .run(transcript: "원문", transcription: .seconds(1), refinesText: true)
+        #expect(execution.result == .failed(.notTranslated, raw: "원문"))
+    }
+
+    /// 영어 단어가 많이 섞이면 한글이 절반이 안 돼도 원문이 그대로 돌아온 것이다.
+    @Test(arguments: [
+        ("GitHub Actions workflow에서 deployment pipeline 확인해줘", "GitHub Actions workflow에서 deployment pipeline 확인해줘"),
+        ("PR review 끝나면 main branch에 merge 해줘", "PR review 끝나면 main branch에 merge 해줘."),
+        ("내일 봐요", "내일 봐요\nSee you tomorrow."),
+    ])
+    func echoMixedWithEnglishIsNotInserted(source: String, reply: String) async {
+        let llm = FakeLLM(refine: .success(reply))
+        let execution = await executor(llm, route: .translate)
+            .run(transcript: source, transcription: .seconds(1), refinesText: true)
+        #expect(execution.result == .failed(.notTranslated, raw: source))
+    }
+
+    @Test func aKoreanNameLeftInTheTranslationIsInserted() async {
+        let llm = FakeLLM(refine: .success("Please ask 김민수 if the file was sent."))
+        let execution = await executor(llm, route: .translate)
+            .run(transcript: "김민수 대리한테 자료 보냈는지 물어봐 주세요", transcription: .seconds(1), refinesText: true)
+        #expect(execution.result == .insert(
+            .refined("Please ask 김민수 if the file was sent."), raw: "김민수 대리한테 자료 보냈는지 물어봐 주세요"
+        ))
+    }
+
+    @Test func audioTranslationTranscribesFirst() async {
+        let llm = FakeLLM(refine: .success("Hello."))
+        let execution = await executor(llm, route: .translate).run(wav: wav)
+        #expect(execution.result == .insert(.refined("Hello."), raw: "원문"))
+        #expect(execution.timing.isLLMAudio)
+        #expect(llm.requests == ["transcribe", translation])
+    }
+
+    @Test func audioTranslationFailureKeepsTheTranscriptForTheLog() async {
+        let llm = FakeLLM(refine: .failure(.truncated))
+        let execution = await executor(llm, route: .translate).run(wav: wav)
+        #expect(execution.result == .failed(.truncated, raw: "원문"))
+        #expect(execution.timing.isLLMAudio)
     }
 }

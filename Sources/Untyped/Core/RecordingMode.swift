@@ -2,7 +2,7 @@ import Foundation
 
 /// 같은 입력창으로 보내더라도 녹음을 시작한 키와 의도를 별도로 기억한다.
 enum RecordingRoute: CaseIterable, Hashable, Sendable {
-    case frontmost, targetApp, edit, literal
+    case frontmost, targetApp, edit, literal, translate
 
     var destination: InsertDestination { self == .targetApp ? .targetApp : .frontmost }
 
@@ -10,20 +10,23 @@ enum RecordingRoute: CaseIterable, Hashable, Sendable {
         switch self {
         case .frontmost: "기본 받아쓰기"
         case .targetApp: "앱으로 보내기"
-        case .edit: "수정 전용"
+        case .edit: "AI 수정"
         case .literal: "일반 받아쓰기 전용"
+        case .translate: "번역 전용"
         }
     }
 }
 
-/// 녹음 시작 때 한 번 찍는 프롬프트와 명령 규칙. 녹음 중 저장한 설정이나 키 이어받기가 이 값을 바꾸지 않는다.
+/// 녹음 시작 때 한 번 찍는 프롬프트, 명령 규칙, 번역할 언어. 녹음 중 저장한 설정이나 키 이어받기가 이 값을 바꾸지 않는다.
 struct ModeSettings: Equatable, Sendable {
     let dictationPrompt: PromptSpec
     /// 음성 명령이 꺼져 있거나 수정·전송이 모두 꺼져 있으면 nil. 값은 normalized를 거친 것이다.
     let commandRules: VoiceCommandRules?
+    let translationTarget: TranslationTarget
 
     init(_ config: AppConfig) {
         dictationPrompt = config.dictationPrompt
+        translationTarget = config.translateTarget
         let rules = config.voiceCommandRules
         let recognizes = config.voiceCommandsEnabled && (rules.editEnabled || rules.submitEnabled)
         commandRules = recognizes ? rules.normalized : nil
@@ -32,17 +35,38 @@ struct ModeSettings: Equatable, Sendable {
 
 /// 이번 녹음을 어떻게 처리할지. 키를 누를 때 정하고, 다른 키가 녹음을 이어받을 때만 같은 설정으로 다시 정한다.
 struct RecordingMode: Equatable, Sendable {
-    enum Task: Equatable, Sendable { case dictate, edit }
+    enum Task: Equatable, Sendable {
+        case dictate, edit
+        case translate(TranslationTarget)
+    }
 
     let task: Task
-    /// 받아쓰기 요청과 예열에 쓴다. 수정 요청의 프롬프트는 VoiceEditPrompt가 만든다.
+    /// 받아쓰기·번역 요청과 예열에 쓴다. 수정 요청의 프롬프트는 VoiceEditPrompt가 만든다.
     let prompt: PromptSpec
     /// nil이면 음성 명령을 인식하지 않는다.
     let commandRules: VoiceCommandRules?
     let permitsAutomaticReturn: Bool
 
-    /// 명령을 가려내려면 다듬지 않은 전사문이 먼저 필요하다.
-    var needsRawTranscript: Bool { task == .edit || commandRules != nil }
+    /// 오버레이와 로그에 보일 이름. 기본 받아쓰기는 표시하지 않으므로 nil이다.
+    var label: String? {
+        switch task {
+        case .dictate: nil
+        case .edit: "AI 수정"
+        case .translate(let target): "번역 → \(target.displayName)"
+        }
+    }
+
+    /// 명령을 받을 수 있어 입력창을 기억해야 하는지. 번역은 명령을 받지 않으므로 입력창을 읽지 않는다.
+    var acceptsCommands: Bool { task == .edit || commandRules != nil }
+
+    /// 다듬지 않은 전사문이 먼저 필요한지. 명령을 가려낼 때와, 번역이 실패해도 원문을 로그에 남길 때다.
+    var needsRawTranscript: Bool {
+        if case .translate = task { return true }
+        return acceptsCommands
+    }
+
+    /// 전사 방식과 상관없이 LLM이 필요한지. Apple 음성 인식만 쓰는 설정에서도 서버에 요청한다.
+    var requiresLLM: Bool { task != .dictate }
 
     func command(for text: String) -> VoiceCommand? {
         switch task {
@@ -51,6 +75,8 @@ struct RecordingMode: Equatable, Sendable {
             return .edit(text)
         case .dictate:
             return commandRules.flatMap { VoiceCommand.parse(text, rules: $0) }
+        case .translate:
+            return nil
         }
     }
 }
@@ -71,6 +97,12 @@ enum ModeResolver {
         case .edit:
             RecordingMode(
                 task: .edit, prompt: settings.dictationPrompt,
+                commandRules: nil, permitsAutomaticReturn: false
+            )
+        case .translate:
+            RecordingMode(
+                task: .translate(settings.translationTarget),
+                prompt: TranslationPrompt.spec(for: settings.translationTarget),
                 commandRules: nil, permitsAutomaticReturn: false
             )
         }

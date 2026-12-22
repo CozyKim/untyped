@@ -76,3 +76,8 @@ private func near(_ a: CGFloat, _ b: CGFloat) -> Bool {
     let high = waveAmplitude(level: 0.55)
     #expect(low > 0 && low < high && high < 1)
 }
+
+@Test func onlyALabelledModeMakesTheListeningPanelTaller() {
+    #expect(OverlayStatus.listening(mode: nil).panelSize == CGSize(width: 360, height: 94))
+    #expect(OverlayStatus.listening(mode: "AI 수정").panelSize == CGSize(width: 360, height: 116))
+}

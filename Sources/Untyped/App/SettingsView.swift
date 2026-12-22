@@ -114,7 +114,7 @@ struct SettingsView: View {
             }
             Section("음성 명령") {
                 Toggle("기본 단축키에서 음성 명령 구분", isOn: $draft.config.voiceCommandsEnabled)
-                Text("끄면 기본 단축키와 앱으로 보내기 단축키로 말한 내용은 모두 본문으로 입력합니다. 수정 전용 단축키는 별도로 사용할 수 있습니다.")
+                Text("끄면 기본 단축키와 앱으로 보내기 단축키로 말한 내용은 모두 본문으로 입력합니다. AI 수정 단축키는 별도로 사용할 수 있습니다.")
                     .font(.caption).foregroundStyle(.secondary)
                 Group {
                     Toggle("말로 수정하기", isOn: $draft.config.voiceCommandRules.editEnabled)
@@ -137,13 +137,21 @@ struct SettingsView: View {
                 .disabled(!draft.config.voiceCommandsEnabled)
             }
             Section("전용 녹음 단축키") {
-                ShortcutPicker("수정 전용", shortcut: $draft.config.editHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
+                ShortcutPicker("AI 수정", shortcut: $draft.config.editHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
                 Text("현재 입력창을 고칩니다. ‘수정’ 같은 명령어 없이 ‘내일을 오늘로 바꿔’처럼 수정 내용만 말하세요. 전송하지 않습니다. 수정에는 다듬기 서버가 필요합니다.")
                     .font(.caption).foregroundStyle(.secondary)
                 ShortcutPicker("일반 받아쓰기 전용", shortcut: $draft.config.literalHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
                 Text("‘수정’, ‘보내’도 본문으로 입력합니다. 선택한 전사·다듬기 방식은 유지하고, 넣은 뒤 자동 Return은 누르지 않습니다.")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("두 전용 단축키는 현재 입력창에 적용됩니다. 누르고 말하기와 짧게 눌러 토글하기는 기본 단축키와 같습니다.")
+                ShortcutPicker("번역 전용", shortcut: $draft.config.translateHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
+                Picker("번역할 언어", selection: $draft.config.translateTarget) {
+                    ForEach(TranslationTarget.allCases, id: \.self) { target in
+                        Text(target.displayName).tag(target)
+                    }
+                }
+                Text("한국어로 말하면 고른 언어로 번역해 넣습니다. 번역하지 못하면 원문을 넣지 않고 알립니다. 자동 Return은 누르지 않으며, 전사 방식과 상관없이 다듬기 서버가 필요합니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("전용 단축키는 모두 현재 입력창에 적용됩니다. 누르고 말하기와 짧게 눌러 토글하기는 기본 단축키와 같습니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("앱으로 보내기") {
