@@ -18,7 +18,7 @@ func fallbackCause(
     warmUp: WarmUpState, baseURL: URL
 ) -> String? {
     switch reason {
-    case .noRefiner, .truncated, .emptyResult:
+    case .noRefiner, .truncated, .emptyResult, .notTranslated:
         return nil
     case .failed(let detail):
         return serverReachable ? detail : "\(detail) (\(baseURL.absoluteString))"

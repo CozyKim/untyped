@@ -563,7 +563,7 @@ final class Coordinator {
                 reason: reason, timeout: timeout, serverReachable: reachable,
                 warmUp: warmUp, baseURL: baseURL
             )
-        case .noRefiner, .truncated, .emptyResult:
+        case .noRefiner, .truncated, .emptyResult, .notTranslated:
             return nil
         }
     }
