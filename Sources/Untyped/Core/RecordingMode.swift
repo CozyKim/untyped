@@ -16,7 +16,7 @@ enum RecordingRoute: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// 녹음 시작 때 한 번 찍는 설정. 녹음 중 저장한 설정이나 키 이어받기가 이 값을 바꾸지 않는다.
+/// 녹음 시작 때 한 번 찍는 프롬프트와 명령 규칙. 녹음 중 저장한 설정이나 키 이어받기가 이 값을 바꾸지 않는다.
 struct ModeSettings: Equatable, Sendable {
     let dictationPrompt: PromptSpec
     /// 음성 명령이 꺼져 있거나 수정·전송이 모두 꺼져 있으면 nil. 값은 normalized를 거친 것이다.
@@ -30,7 +30,7 @@ struct ModeSettings: Equatable, Sendable {
     }
 }
 
-/// 이번 녹음을 어떻게 처리할지. 키를 누를 때 정하고 녹음이 끝날 때까지 바꾸지 않는다.
+/// 이번 녹음을 어떻게 처리할지. 키를 누를 때 정하고, 다른 키가 녹음을 이어받을 때만 같은 설정으로 다시 정한다.
 struct RecordingMode: Equatable, Sendable {
     enum Task: Equatable, Sendable { case dictate, edit }
 

@@ -36,7 +36,8 @@ final class Coordinator {
     /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)는 싱크가 같아 어느 싱크가
     /// 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
     private var captureBackend: TranscriptionBackend = .apple
-    /// 이번 녹음을 시작할 때의 설정과 그것으로 정한 처리 방식. 녹음 중 설정을 저장하면 다음 녹음부터 적용된다.
+    /// 이번 녹음을 시작할 때의 프롬프트·명령 규칙과 그것으로 정한 처리 방식. 녹음 중 저장한 프롬프트와
+    /// 규칙은 다음 녹음부터 적용된다. 서버·모델·제한 시간·Return은 여기 없고 녹음을 마친 뒤 config에서 읽는다.
     private var captureSettings: ModeSettings
     private var captureMode: RecordingMode
     private var commandInput: VoiceCommandInput?
