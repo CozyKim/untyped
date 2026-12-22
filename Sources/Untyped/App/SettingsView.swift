@@ -182,9 +182,11 @@ struct SettingsView: View {
                     Text("지정한 앱 없음").foregroundStyle(.secondary)
                 }
                 ForEach($draft.config.appTones, id: \.bundleID) { $entry in
-                    let name = TargetApp.displayName(bundleID: entry.bundleID)
+                    // 삭제한 줄의 binding을 다시 읽지 않도록 값을 먼저 꺼낸다.
+                    let bundleID = entry.bundleID
+                    let name = TargetApp.displayName(bundleID: bundleID)
                     HStack(spacing: 8) {
-                        appLabel(entry.bundleID)
+                        appLabel(bundleID)
                         Spacer()
                         Picker("\(name) 말투", selection: $entry.tone) {
                             ForEach(Tone.allCases, id: \.self) { tone in
@@ -193,7 +195,7 @@ struct SettingsView: View {
                         }
                         .labelsHidden()
                         .fixedSize()
-                        Button("삭제") { draft.config.appTones.removeAll { $0.bundleID == entry.bundleID } }
+                        Button("삭제") { draft.config.appTones.removeAll { $0.bundleID == bundleID } }
                             .accessibilityLabel("\(name) 말투 삭제")
                     }
                 }
