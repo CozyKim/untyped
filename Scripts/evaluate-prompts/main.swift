@@ -77,6 +77,7 @@ let client = OpenAICompatibleRefiner(
 )
 
 print("모델: \(model)")
+var succeeded = 0
 for suite in selected {
     print("\n## \(suite.title)\n\n| 원문 | 결과 | 초 |\n|---|---|---|")
     for text in suite.cases {
@@ -86,11 +87,15 @@ for suite in selected {
         let seconds = (ContinuousClock.now - startedAt) / .seconds(1)
         let result = switch response {
         case .text(let output):
-            (suite.isTranslation && TranslationPrompt.isUntranslated(output) ? "[번역 안 됨] " : "")
+            (suite.isTranslation && TranslationPrompt.isUntranslated(output, source: text) ? "[번역 안 됨] " : "")
                 + output.replacingOccurrences(of: "\n", with: " ⏎ ")
+        case .failed(.failed(let detail)):
+            "[실패] \(detail)"
         case .failed(let reason):
-            "[실패] \(reason.label)"
+            "[실패] \(reason.label(for: suite.isTranslation ? "번역" : "다듬기"))"
         }
+        if case .text = response { succeeded += 1 }
         print("| \(text) | \(result) | \(String(format: "%.1f", seconds)) |")
     }
 }
+if succeeded == 0 { fail("\n모든 요청이 실패했다. 서버 주소, 모델 이름, API 키를 확인한다") }
