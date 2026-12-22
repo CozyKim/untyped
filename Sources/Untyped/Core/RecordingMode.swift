@@ -17,15 +17,37 @@ enum RecordingRoute: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// 녹음 시작 때 한 번 찍는 프롬프트, 명령 규칙, 번역할 언어. 녹음 중 저장한 설정이나 키 이어받기가 이 값을 바꾸지 않는다.
+/// 키를 누른 순간의 사실. 녹음 중에 다른 앱으로 옮겨 가도 바뀌지 않는다.
+struct RecordingContext: Equatable, Sendable {
+    let route: RecordingRoute
+    /// 결과가 들어갈 앱. 앱으로 보내기는 지금 보고 있는 앱이 아니라 대상 앱이다.
+    let appBundleID: String?
+
+    init(route: RecordingRoute, frontmostAppID: String?, targetAppID: String?) {
+        self.route = route
+        appBundleID = switch route.destination {
+        case .frontmost: frontmostAppID
+        case .targetApp: targetAppID
+        }
+    }
+}
+
+/// 녹음 시작 때 한 번 찍는 프롬프트, 앱별 말투, 명령 규칙, 번역할 언어. 녹음 중 저장한 설정이나 키 이어받기가 이 값을 바꾸지 않는다.
 struct ModeSettings: Equatable, Sendable {
     let dictationPrompt: PromptSpec
+    let tonePrompts: [Tone: PromptSpec]
+    /// bundle ID별 말투. 다듬지 않는 전사 방식에서는 말투를 맞출 수 없으므로 비운다.
+    let appTones: [String: Tone]
     /// 음성 명령이 꺼져 있거나 수정·전송이 모두 꺼져 있으면 nil. 값은 normalized를 거친 것이다.
     let commandRules: VoiceCommandRules?
     let translationTarget: TranslationTarget
 
     init(_ config: AppConfig) {
         dictationPrompt = config.dictationPrompt
+        tonePrompts = Dictionary(uniqueKeysWithValues: Tone.allCases.map { ($0, config.tonePrompt($0)) })
+        appTones = config.transcriptionBackend.refinesText
+            ? Dictionary(config.appTones.map { ($0.bundleID, $0.tone) }, uniquingKeysWith: { first, _ in first })
+            : [:]
         translationTarget = config.translateTarget
         let rules = config.voiceCommandRules
         let recognizes = config.voiceCommandsEnabled && (rules.editEnabled || rules.submitEnabled)
@@ -36,7 +58,9 @@ struct ModeSettings: Equatable, Sendable {
 /// 이번 녹음을 어떻게 처리할지. 키를 누를 때 정하고, 다른 키가 녹음을 이어받을 때만 같은 설정으로 다시 정한다.
 struct RecordingMode: Equatable, Sendable {
     enum Task: Equatable, Sendable {
-        case dictate, edit
+        /// tone이 nil이면 지금까지의 받아쓰기 그대로다.
+        case dictate(tone: Tone?)
+        case edit
         case translate(TranslationTarget)
     }
 
@@ -50,7 +74,7 @@ struct RecordingMode: Equatable, Sendable {
     /// 오버레이와 로그에 보일 이름. 기본 받아쓰기는 표시하지 않으므로 nil이다.
     var label: String? {
         switch task {
-        case .dictate: nil
+        case .dictate(let tone): tone?.displayName
         case .edit: "AI 수정"
         case .translate(let target): "번역 → \(target.displayName)"
         }
@@ -66,7 +90,12 @@ struct RecordingMode: Equatable, Sendable {
     }
 
     /// 전사 방식과 상관없이 LLM이 필요한지. Apple 음성 인식만 쓰는 설정에서도 서버에 요청한다.
-    var requiresLLM: Bool { task != .dictate }
+    var requiresLLM: Bool {
+        switch task {
+        case .dictate: false
+        case .edit, .translate: true
+        }
+    }
 
     func command(for text: String) -> VoiceCommand? {
         switch task {
@@ -82,18 +111,12 @@ struct RecordingMode: Equatable, Sendable {
 }
 
 enum ModeResolver {
-    static func resolve(route: RecordingRoute, settings: ModeSettings) -> RecordingMode {
-        switch route {
+    static func resolve(context: RecordingContext, settings: ModeSettings) -> RecordingMode {
+        switch context.route {
         case .frontmost, .targetApp:
-            RecordingMode(
-                task: .dictate, prompt: settings.dictationPrompt,
-                commandRules: settings.commandRules, permitsAutomaticReturn: true
-            )
+            dictation(for: context, settings: settings, commandRules: settings.commandRules, permitsAutomaticReturn: true)
         case .literal:
-            RecordingMode(
-                task: .dictate, prompt: settings.dictationPrompt,
-                commandRules: nil, permitsAutomaticReturn: false
-            )
+            dictation(for: context, settings: settings, commandRules: nil, permitsAutomaticReturn: false)
         case .edit:
             RecordingMode(
                 task: .edit, prompt: settings.dictationPrompt,
@@ -106,5 +129,17 @@ enum ModeResolver {
                 commandRules: nil, permitsAutomaticReturn: false
             )
         }
+    }
+
+    private static func dictation(
+        for context: RecordingContext, settings: ModeSettings,
+        commandRules: VoiceCommandRules?, permitsAutomaticReturn: Bool
+    ) -> RecordingMode {
+        let tone = context.appBundleID.flatMap { settings.appTones[$0] }
+        return RecordingMode(
+            task: .dictate(tone: tone),
+            prompt: tone.flatMap { settings.tonePrompts[$0] } ?? settings.dictationPrompt,
+            commandRules: commandRules, permitsAutomaticReturn: permitsAutomaticReturn
+        )
     }
 }

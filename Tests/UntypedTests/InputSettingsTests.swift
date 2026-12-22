@@ -47,6 +47,28 @@ struct InputSettingsTests {
         #expect(config.apiKey == "keep")
     }
 
+    @Test func appTonesRoundTrip() throws {
+        var config = AppConfig.defaultConfig
+        #expect(config.appTones.isEmpty)
+        config.appTones = [AppTone(bundleID: "com.apple.mail", tone: .formal)]
+        let data = try JSONEncoder().encode(config)
+        #expect(try JSONDecoder().decode(AppConfig.self, from: data) == config)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""bundle_id":"com.apple.mail""#))
+    }
+
+    /// 모르는 말투, 빠진 ID, 엉뚱한 타입, 빈 ID, 같은 앱 두 번. 그 항목만 버리고 API 키 등은 유지한다.
+    @Test(arguments: [
+        (#"[{"bundle_id":"a","tone":"formal"},{"bundle_id":"b","tone":"rude"},{"tone":"casual"},3,{"bundle_id":"","tone":"casual"},{"bundle_id":"a","tone":"casual"},{"bundle_id":"c","tone":"casual"}]"#,
+         [AppTone(bundleID: "a", tone: .formal), AppTone(bundleID: "c", tone: .casual)]),
+        (#""formal""#, []),
+    ])
+    func brokenAppToneEntriesAreDropped(value: String, expected: [AppTone]) throws {
+        let json = #"{"base_url":"http://localhost/v1","model":"m","api_key":"keep","app_tones":\#(value)}"#
+        let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        #expect(config.appTones == expected)
+        #expect(config.apiKey == "keep")
+    }
+
     @Test func translateShortcutRoundTripsAndIsInstalled() throws {
         var config = AppConfig.defaultConfig
         #expect(config.recordingShortcuts[.translate] == nil)

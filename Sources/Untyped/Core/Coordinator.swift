@@ -36,7 +36,7 @@ final class Coordinator {
     /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)는 싱크가 같아 어느 싱크가
     /// 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
     private var captureBackend: TranscriptionBackend = .apple
-    /// 이번 녹음을 시작할 때의 프롬프트·명령 규칙과 그것으로 정한 처리 방식. 녹음 중 저장한 프롬프트와
+    /// 이번 녹음을 시작할 때의 프롬프트·앱별 말투·명령 규칙과 그것으로 정한 처리 방식. 녹음 중 저장한 프롬프트와
     /// 규칙은 다음 녹음부터 적용된다. 서버·모델·제한 시간·Return은 여기 없고 녹음을 마친 뒤 config에서 읽는다.
     private var captureSettings: ModeSettings
     private var captureMode: RecordingMode
@@ -65,7 +65,9 @@ final class Coordinator {
         self.config = config
         let settings = ModeSettings(config)
         self.captureSettings = settings
-        self.captureMode = ModeResolver.resolve(route: .frontmost, settings: settings)
+        self.captureMode = ModeResolver.resolve(
+            context: RecordingContext(route: .frontmost, frontmostAppID: nil, targetAppID: nil), settings: settings
+        )
         let client = Self.makeClient(config)
         self.refiner = client
         self.audioRefiner = client
@@ -253,7 +255,11 @@ final class Coordinator {
 
     /// 키를 이어받을 때도 부른다. 그때는 captureSettings를 새로 찍지 않아 처음 녹음의 설정을 유지한다.
     private func configureCaptureIntent(_ route: RecordingRoute) {
-        captureMode = ModeResolver.resolve(route: route, settings: captureSettings)
+        let context = RecordingContext(
+            route: route, frontmostAppID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            targetAppID: config.targetAppBundleID
+        )
+        captureMode = ModeResolver.resolve(context: context, settings: captureSettings)
         commandInput = nil
         commandOrigin = nil
         commandOriginHasFocus = nil
