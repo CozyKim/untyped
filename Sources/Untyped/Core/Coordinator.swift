@@ -339,121 +339,115 @@ final class Coordinator {
 
         // 삽입 중에 설정이 교체돼도 로그는 실제로 다듬기를 시도한 서버를 가리켜야 한다.
         let refiner = refiner
-        let prompt = captureMode.prompt
         let baseURL = config.baseURL
         let base: Duration = .seconds(config.refineTimeoutSeconds)
-        // 2단계(Apple)는 원문이 있어 다듬기가 실패해도 원본을 넣는다. 1단계(LLM 오디오)는 원문이
-        // 없어 실패하면 아무것도 넣지 않는다 — 그 경우는 refineAudioOrGiveUp()이 알림·로그까지 마친다.
-        let raw: String?
         let timeout: Duration
-        let outcome: RefineOutcome
-        // 로그에 남길 단계별 소요 시간. 어느 단계가 느렸는지 로그만 보고 가릴 수 있어야 한다.
-        let timing: DictationTiming
+        let execution: ModeExecution
         if let transcriber {
-            let transcriptionStartedAt = ContinuousClock.now
+            let startedAt = ContinuousClock.now
             let text = (try? await transcriber.finish()) ?? ""
-            let transcription = ContinuousClock.now - transcriptionStartedAt
+            let transcription = ContinuousClock.now - startedAt
             // 빈 문자열이면 아무 동작도 하지 않는다. 빈 붙여넣기를 막는다.
             guard !text.isEmpty else { reset(); return }
-            raw = text
             timeout = refineTimeout(for: recorded, base: base)
-            if let command = captureMode.command(for: text) {
-                await finishVoiceCommand(
-                    command, raw: text, destination: destination, recorded: recorded,
-                    timeout: timeout, timing: .appleOnly(transcription: transcription)
-                )
-                return
-            }
-            if captureBackend.refinesText {
-                let refinementStartedAt = ContinuousClock.now
-                outcome = await refineOrFallback(text, using: refiner, prompt: prompt, timeout: timeout)
-                timing = .apple(transcription: transcription, refinement: .now - refinementStartedAt)
-            } else {
-                outcome = .transcribed(text)
-                timing = .appleOnly(transcription: transcription)
-            }
+            execution = await ModeExecutor(
+                mode: captureMode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+            ).run(transcript: text, transcription: transcription, refinesText: captureBackend.refinesText)
         } else if let recorder {
             let wav = await recorder.finish()
             guard !wav.isEmpty else { reset(); return }
             timeout = audioRefineTimeout(for: recorded, base: base)
-            guard let (text, request) = await refineAudioOrGiveUp(
-                wav, timeout: timeout, recorded: recorded, refiner: refiner, baseURL: baseURL
-            ) else { return }
-            if captureMode.needsRawTranscript {
-                raw = text
-                if let command = captureMode.command(for: text) {
-                    await finishVoiceCommand(
-                        command, raw: text, destination: destination, recorded: recorded,
-                        timeout: timeout, timing: .llmAudio(request: request)
-                    )
-                    return
-                }
-                let startedAt = ContinuousClock.now
-                outcome = await refineOrFallback(text, using: refiner, prompt: prompt, timeout: timeout)
-                timing = .llmAudio(request: request + (.now - startedAt))
-            } else {
-                raw = nil
-                outcome = .refined(text)
-                timing = .llmAudio(request: request)
-            }
+            execution = await ModeExecutor(
+                mode: captureMode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+            ).run(wav: wav)
         } else {
             reset()
             return
         }
-        // 예열 상태는 다듬기가 끝난 직후에 읽는다. 로그는 삽입 뒤에 쓰는데 그때는 다음 녹음이
+        // 예열 상태는 모드 실행이 끝난 직후에 읽는다. 로그는 삽입 뒤에 쓰는데 그때는 다음 녹음이
         // 시작돼 예열 시각이 덮여 있을 수 있다.
         let warmUp = warmUpState(now: .now)
         let loggedAt = Date()
-        let pressReturn = captureMode.permitsAutomaticReturn && config.pressesReturn(for: destination, outcome: outcome)
-        var insertFailure: String?
-        var insertionDiagnostic = ""
-        let insertionTarget = destination == .targetApp ? targetAppName : "현재 앱"
+
+        switch execution.result {
+        case .command(let command, let raw):
+            await finishVoiceCommand(
+                command, raw: raw, destination: destination, recorded: recorded,
+                timeout: timeout, timing: execution.timing
+            )
+        case .failed(let reason):
+            reset()
+            overlay.showNotice("\(reason.label) — 삽입 안 함")
+            if config.logEnabled, let url = DictationLog.fileURL {
+                let cause = await fallbackCause(
+                    for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
+                )
+                let entry = DictationLog.failureEntry(
+                    label: reason.label, recorded: recorded, at: loggedAt, cause: cause, timing: execution.timing
+                )
+                appendLog(entry, to: url)
+            }
+        case .insert(let outcome, let raw):
+            let pressReturn = captureMode.permitsAutomaticReturn
+                && config.pressesReturn(for: destination, outcome: outcome)
+            let insertionTarget = destination == .targetApp ? targetAppName : "현재 앱"
+            let delivery = await deliver(outcome.text, to: destination, pressReturn: pressReturn)
+            reset()
+            // 삽입 자체가 안 됐으면 그 사실이 폴백 이유보다 먼저다.
+            if let failure = delivery.failure {
+                overlay.showNotice(failure)
+            } else if case .fallback(_, let reason) = outcome {
+                overlay.showNotice("\(reason.label) — 원본 삽입")
+            }
+            if config.logEnabled, let url = DictationLog.fileURL {
+                var cause: String?
+                if case .fallback(_, let reason) = outcome {
+                    cause = await fallbackCause(
+                        for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
+                    )
+                }
+                let entry = DictationLog.entry(
+                    raw: raw, outcome: outcome, recorded: recorded, at: loggedAt, cause: cause,
+                    timing: execution.timing, insertion: "\(insertionTarget) · \(delivery.diagnostic)"
+                )
+                appendLog(entry, to: url)
+            }
+        }
+    }
+
+    /// 결과를 입력창에 넣는다. failure는 사용자에게 알릴 문구로 넣었으면 nil이고, diagnostic은 로그용이다.
+    private func deliver(
+        _ text: String, to destination: InsertDestination, pressReturn: Bool
+    ) async -> (failure: String?, diagnostic: String) {
+        var failure: String?
+        var diagnostic = ""
         switch destination {
         case .frontmost:
             let result = await TextInserter.insert(
-                outcome.text, pressReturn: pressReturn, onDiagnostic: { insertionDiagnostic = $0 }
+                text, pressReturn: pressReturn, onDiagnostic: { diagnostic = $0 }
             )
             if result != .posted {
-                insertFailure = "전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
+                failure = "전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
             }
         case .targetApp:
             // 녹음 중에 설정이 바뀌어 대상 앱이 비었으면 실행 중이 아닌 것과 같이 다룬다.
             let result: TargetApp.SendResult
             if let bundleID = config.targetAppBundleID {
                 result = await TargetApp.send(
-                    outcome.text, toAppWithBundleID: bundleID, pressReturn: pressReturn,
-                    onDiagnostic: { insertionDiagnostic = $0 }
+                    text, toAppWithBundleID: bundleID, pressReturn: pressReturn,
+                    onDiagnostic: { diagnostic = $0 }
                 )
             } else {
                 result = .notRunning
-                insertionDiagnostic = "게시 전 중단 · 대상 앱이 설정되지 않음"
+                diagnostic = "게시 전 중단 · 대상 앱이 설정되지 않음"
             }
             if result == .failed {
-                insertFailure = "\(targetAppName) 전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
+                failure = "\(targetAppName) 전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
             } else if result != .posted {
-                insertFailure = "\(targetAppName) 앱에 넣을 수 없음 — 삽입 안 함"
+                failure = "\(targetAppName) 앱에 넣을 수 없음 — 삽입 안 함"
             }
         }
-        reset()
-        // 삽입 자체가 안 됐으면 그 사실이 폴백 이유보다 먼저다.
-        if let insertFailure {
-            overlay.showNotice(insertFailure)
-        } else if case .fallback(_, let reason) = outcome {
-            overlay.showNotice("\(reason.label) — 원본 삽입")
-        }
-        if config.logEnabled, let url = DictationLog.fileURL {
-            var cause: String?
-            if case .fallback(_, let reason) = outcome {
-                cause = await fallbackCause(
-                    for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
-                )
-            }
-            let entry = DictationLog.entry(
-                raw: raw, outcome: outcome, recorded: recorded, at: loggedAt, cause: cause, timing: timing,
-                insertion: "\(insertionTarget) · \(insertionDiagnostic)"
-            )
-            appendLog(entry, to: url)
-        }
+        return (failure, diagnostic)
     }
 
     /// 명령에는 일반 받아쓰기의 삽입/자동 Return 경로를 사용하지 않는다.
@@ -531,44 +525,6 @@ final class Coordinator {
                 )
             }
             appendLog(entry, to: url)
-        }
-    }
-
-    /// 오디오를 한 요청으로 다듬는다. 결과와 함께 요청에 걸린 시간을 돌려준다. 실패하면 넣을 원본이
-    /// 없다 — Apple 전사로 몰래 대체하지 않는다(사용자가 그 경로를 끈 것이므로). 상태를 되돌리고
-    /// 실패를 알리고 로그에 원인과 소요 시간을 남긴 뒤 nil을 돌려준다.
-    private func refineAudioOrGiveUp(
-        _ wav: Data, timeout: Duration, recorded: Duration,
-        refiner: any TextRefiner, baseURL: URL
-    ) async -> (text: String, took: Duration)? {
-        let audioRefiner = audioRefiner
-        let prompt = captureMode.prompt
-        let startedAt = ContinuousClock.now
-        let needsRawTranscript = captureMode.needsRawTranscript
-        let result = await requestLLMText(timeout: timeout, {
-            if needsRawTranscript { return try await audioRefiner.transcribe(wav: wav) }
-            return try await audioRefiner.refine(wav: wav, prompt: prompt)
-        })
-        let took = ContinuousClock.now - startedAt
-        switch result {
-        case .text(let text):
-            return (text, took)
-        case .failed(let reason):
-            let warmUp = warmUpState(now: .now)
-            let loggedAt = Date()
-            reset()
-            overlay.showNotice("\(reason.label) — 삽입 안 함")
-            if config.logEnabled, let url = DictationLog.fileURL {
-                let cause = await fallbackCause(
-                    for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
-                )
-                let entry = DictationLog.failureEntry(
-                    label: reason.label, recorded: recorded, at: loggedAt, cause: cause,
-                    timing: .llmAudio(request: took)
-                )
-                appendLog(entry, to: url)
-            }
-            return nil
         }
     }
 
