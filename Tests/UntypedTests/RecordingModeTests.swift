@@ -67,8 +67,8 @@ struct RecordingModeTests {
         #expect(ModeSettings(config).dictationPrompt.system == "나중")
     }
 
-    @Test(arguments: RecordingRoute.allCases)
-    func everyKeyUsesTheConfiguredPrompt(route: RecordingRoute) {
+    @Test(arguments: [RecordingRoute.frontmost, .targetApp, .edit, .literal])
+    func dictationKeysUseTheConfiguredPrompt(route: RecordingRoute) {
         #expect(mode(route) { $0.systemPrompt = "직접 고친 프롬프트" }.prompt.system == "직접 고친 프롬프트")
     }
 
@@ -82,6 +82,31 @@ struct RecordingModeTests {
         #expect(edit.prompt.system == "처음")
         let target = ModeResolver.resolve(route: .targetApp, settings: settings)
         #expect(target.command(for: "고쳐, 마지막 문장을 지워") == .edit("마지막 문장을 지워"))
+    }
+
+    @Test func translationIgnoresDictationPromptAndCommands() {
+        let translate = mode(.translate) {
+            $0.systemPrompt = "직접 고친 프롬프트"
+            $0.includeExamples = false
+            $0.translateTarget = .japanese
+        }
+        #expect(translate.task == .translate(.japanese))
+        #expect(translate.prompt == TranslationPrompt.spec(for: .japanese))
+        #expect(translate.command(for: "보내") == nil)
+        #expect(translate.command(for: "수정, 내일을 오늘로") == nil)
+        #expect(!translate.acceptsCommands)
+        #expect(translate.needsRawTranscript)
+        #expect(translate.requiresLLM)
+        #expect(!translate.permitsAutomaticReturn)
+        #expect(RecordingRoute.translate.destination == .frontmost)
+    }
+
+    @Test func savingATargetMidRecordingDoesNotChangeTheSnapshot() {
+        var config = AppConfig.defaultConfig
+        config.translateTarget = .japanese
+        let settings = ModeSettings(config)
+        config.translateTarget = .english
+        #expect(ModeResolver.resolve(route: .translate, settings: settings).task == .translate(.japanese))
     }
 
     @Test func enabledCommandsWithNoActiveRuleBehaveLikeNoCommands() {

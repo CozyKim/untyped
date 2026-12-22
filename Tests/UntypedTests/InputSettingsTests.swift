@@ -37,6 +37,16 @@ struct InputSettingsTests {
         #expect(config.recordingShortcuts[.edit] == nil)
     }
 
+    @Test(arguments: [
+        ("\"ja\"", TranslationTarget.japanese), ("\"zh-Hans\"", .simplifiedChinese), ("\"fr\"", .english), ("3", .english),
+    ])
+    func unknownTranslateTargetFallsBackToEnglish(value: String, expected: TranslationTarget) throws {
+        let json = #"{"base_url":"http://localhost/v1","model":"m","api_key":"keep","translate_target":\#(value)}"#
+        let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        #expect(config.translateTarget == expected)
+        #expect(config.apiKey == "keep")
+    }
+
     @Test func invalidOptionalShortcutDoesNotDiscardOtherSettings() throws {
         let json = #"{"base_url":"http://localhost/v1","model":"m","api_key":"keep","edit_hotkey":{"unknown":true},"literal_hotkey":"right_option"}"#
         let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))

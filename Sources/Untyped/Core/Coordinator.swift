@@ -252,7 +252,7 @@ final class Coordinator {
         commandOrigin = nil
         commandOriginHasFocus = nil
         commandTarget = nil
-        if captureMode.needsRawTranscript {
+        if captureMode.acceptsCommands {
             commandOrigin = NSWorkspace.shared.frontmostApplication
             let originInput = VoiceCommandInput.capture()
             commandOriginHasFocus = originInput?.isCurrent ?? VoiceCommandInput.captureFocus()
@@ -376,7 +376,7 @@ final class Coordinator {
                 command, raw: raw, destination: destination, recorded: recorded,
                 timeout: timeout, timing: execution.timing
             )
-        case .failed(let reason):
+        case .failed(let reason, _):
             reset()
             overlay.showNotice("\(reason.label) — 삽입 안 함")
             if config.logEnabled, let url = DictationLog.fileURL {
