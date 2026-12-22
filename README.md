@@ -169,7 +169,7 @@ Ordinary text fields and terminals/TUIs use the same send path, without receipt 
 
 The header carries the recording length; the `소요:` line right under it says where the time after key-up went, per path. `apple`: `STT` is from key-up to the final on-device transcript, `다듬기` is the LLM refinement round trip (on a timeout or error, how long was waited before falling back). `llm_audio`: a single `오디오 다듬기` figure, because transcription and refinement are one request. The line is only present for dictations logged by this version — older entries keep their shape.
 
-Entries recorded with the edit or translation key, or refined with a per-app tone, carry a `모드:` line under the header, e.g. `모드: 번역 → 영어` or `모드: 정중하게`. A failed translation keeps the transcript that was not inserted in its `STT :` line.
+Entries recorded with the edit or translation key, or dictated into an app with a tone, carry a `모드:` line under the header, e.g. `모드: 번역 → 영어` or `모드: 정중하게`. A failed translation keeps the transcript that was not inserted in its `STT :` line.
 
 When the raw transcript was inserted instead, a `원인:` line under the timing says why — the local LLM server was not running (connection refused), the model was still loading (cold start: the warm-up request sent on key-down had not returned), the server answered but too slowly, or an HTTP error:
 

@@ -388,7 +388,9 @@ final class Coordinator {
         case .command(let command, let raw):
             await finishVoiceCommand(
                 command, raw: raw, destination: destination, recorded: recorded,
-                timeout: timeout, timing: execution.timing, mode: mode.label
+                timeout: timeout, timing: execution.timing,
+                // 받아쓰기 키로 말한 명령에는 말투가 쓰이지 않는다.
+                mode: mode.task == .edit ? mode.label : nil
             )
         case .failed(let reason, let raw):
             let label = if case .translate = mode.task { reason.label(for: "번역") } else { reason.label }
