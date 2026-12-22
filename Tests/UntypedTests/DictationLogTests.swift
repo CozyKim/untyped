@@ -188,3 +188,23 @@ private func temporaryLogURL() -> URL {
     )
     #expect(entry == "[2026-09-11 22:10:33] 녹음 3.0초 · 다듬음\nSTT : 원문\n결과: 결과\n")
 }
+
+@Test func modeLineFollowsTheHeader() {
+    let lines = DictationLog.entry(
+        raw: "내일 봐요", outcome: .refined("See you tomorrow."), recorded: .seconds(3),
+        at: Date(timeIntervalSince1970: 0),
+        timing: .apple(transcription: .seconds(1), refinement: .seconds(1)), mode: "번역 → 영어"
+    ).split(separator: "\n")
+    #expect(lines[1] == "모드: 번역 → 영어")
+    #expect(lines[2].hasPrefix("소요: "))
+}
+
+@Test func failedTranslationKeepsTheTranscriptInTheLog() {
+    // 입력창에 아무것도 넣지 않으므로 말한 내용을 되찾을 곳이 로그뿐이다.
+    let lines = DictationLog.failureEntry(
+        label: "번역 시간 초과", recorded: .seconds(3), at: Date(timeIntervalSince1970: 0), cause: "응답 없음",
+        raw: "내일 봐요", mode: "번역 → 영어"
+    ).split(separator: "\n")
+    #expect(lines[0].hasSuffix("삽입 안 함 (번역 시간 초과)"))
+    #expect(lines[1...] == ["모드: 번역 → 영어", "원인: 응답 없음", "STT : 내일 봐요"])
+}

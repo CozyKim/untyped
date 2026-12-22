@@ -47,6 +47,15 @@ struct RecordingMode: Equatable, Sendable {
     let commandRules: VoiceCommandRules?
     let permitsAutomaticReturn: Bool
 
+    /// 오버레이와 로그에 보일 이름. 기본 받아쓰기는 표시하지 않으므로 nil이다.
+    var label: String? {
+        switch task {
+        case .dictate: nil
+        case .edit: "AI 수정"
+        case .translate(let target): "번역 → \(target.displayName)"
+        }
+    }
+
     /// 명령을 받을 수 있어 입력창을 기억해야 하는지. 번역은 명령을 받지 않으므로 입력창을 읽지 않는다.
     var acceptsCommands: Bool { task == .edit || commandRules != nil }
 

@@ -189,18 +189,19 @@ final class Coordinator {
         case .startCapture:
             captureSettings = ModeSettings(config)
             configureCaptureIntent(route)
-            overlay.show(status: .listening)
+            overlay.show(status: .listening(mode: captureMode.label))
             // 키를 누르는 순간 다듬기 서버를 깨운다. 말하는 동안 모델 로드와 프리픽스
             // 캐시가 끝나 있어야 전사 직후 바로 다듬을 수 있다. 결과는 기다리지 않는다.
             // 서버가 모델이 이미 올라와 있다고 답하면(oMLX /health) 1토큰 요청도 보내지 않는다 —
             // 녹음 시작과 겹치는 부하를 줄인다. 확인이 안 되는 서버는 지금까지처럼 예열한다.
             // 예열을 꺼 두면 health 확인도 하지 않는다 — 그 결과로 정하는 일이 예열뿐이다.
-            // STT만 쓰는 경로는 LLM에 아무것도 묻지 않으므로 예열도 없다.
+            // STT만 쓰는 경로의 받아쓰기는 LLM에 아무것도 묻지 않으므로 예열도 없다. 수정과 번역은 그 경로에서도
+            // 서버가 필요하므로 예열한다.
             // 상태는 매번 비워 이전 녹음의 예열 시각이 이번 로그에 섞이지 않게 한다.
             warmUpStartedAt = nil
             warmUpFinishedAt = nil
             warmUpSkipped = false
-            if config.warmUpEnabled, config.transcriptionBackend.refinesText {
+            if config.warmUpEnabled, config.transcriptionBackend.refinesText || captureMode.requiresLLM {
                 let refiner = refiner
                 let prompt = captureMode.prompt
                 let startedAt = ContinuousClock.now
@@ -219,7 +220,12 @@ final class Coordinator {
             captureSession += 1
             captureSetup = Task { await beginCapture() }
         case .changeCaptureIntent:
+            let previousLabel = captureMode.label
             configureCaptureIntent(route)
+            // 이름이 같은데도 다시 띄우면 파형과 미리보기만 초기화된다.
+            if captureMode.label != previousLabel {
+                overlay.show(status: .listening(mode: captureMode.label))
+            }
         case .discardCapture:
             let session = captureSession
             let notice = rejectedPromotion ?? "녹음 취소됨"
@@ -326,6 +332,8 @@ final class Coordinator {
     }
 
     private func finishAndInsert(destination: InsertDestination) async {
+        // reset() 뒤 원인 확인을 기다리는 동안 다음 녹음이 captureMode를 바꿀 수 있어 먼저 잡아 둔다.
+        let mode = captureMode
         // 짧게 눌렀다 떼면 beginCapture()의 네 번의 await(포맷 조회, 마이크 시작,
         // 분석기 시작, 음소거)가 아직 안 끝난 채로 여기 먼저 도착할 수 있다. 기다리지
         // 않으면 아래 가드가 capture/transcriber를 nil로 보고 "설정 실패"로
@@ -352,14 +360,14 @@ final class Coordinator {
             guard !text.isEmpty else { reset(); return }
             timeout = refineTimeout(for: recorded, base: base)
             execution = await ModeExecutor(
-                mode: captureMode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+                mode: mode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
             ).run(transcript: text, transcription: transcription, refinesText: captureBackend.refinesText)
         } else if let recorder {
             let wav = await recorder.finish()
             guard !wav.isEmpty else { reset(); return }
             timeout = audioRefineTimeout(for: recorded, base: base)
             execution = await ModeExecutor(
-                mode: captureMode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+                mode: mode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
             ).run(wav: wav)
         } else {
             reset()
@@ -374,22 +382,24 @@ final class Coordinator {
         case .command(let command, let raw):
             await finishVoiceCommand(
                 command, raw: raw, destination: destination, recorded: recorded,
-                timeout: timeout, timing: execution.timing
+                timeout: timeout, timing: execution.timing, mode: mode.label
             )
-        case .failed(let reason, _):
+        case .failed(let reason, let raw):
+            let label = if case .translate = mode.task { reason.label(for: "번역") } else { reason.label }
             reset()
-            overlay.showNotice("\(reason.label) — 삽입 안 함")
+            overlay.showNotice("\(label) — 삽입 안 함")
             if config.logEnabled, let url = DictationLog.fileURL {
                 let cause = await fallbackCause(
                     for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
                 )
                 let entry = DictationLog.failureEntry(
-                    label: reason.label, recorded: recorded, at: loggedAt, cause: cause, timing: execution.timing
+                    label: label, recorded: recorded, at: loggedAt, cause: cause, timing: execution.timing,
+                    raw: raw, mode: mode.label
                 )
                 appendLog(entry, to: url)
             }
         case .insert(let outcome, let raw):
-            let pressReturn = captureMode.permitsAutomaticReturn
+            let pressReturn = mode.permitsAutomaticReturn
                 && config.pressesReturn(for: destination, outcome: outcome)
             let insertionTarget = destination == .targetApp ? targetAppName : "현재 앱"
             let delivery = await deliver(outcome.text, to: destination, pressReturn: pressReturn)
@@ -409,7 +419,7 @@ final class Coordinator {
                 }
                 let entry = DictationLog.entry(
                     raw: raw, outcome: outcome, recorded: recorded, at: loggedAt, cause: cause,
-                    timing: execution.timing, insertion: "\(insertionTarget) · \(delivery.diagnostic)"
+                    timing: execution.timing, insertion: "\(insertionTarget) · \(delivery.diagnostic)", mode: mode.label
                 )
                 appendLog(entry, to: url)
             }
@@ -454,7 +464,7 @@ final class Coordinator {
     /// 명령에는 일반 받아쓰기의 삽입/자동 Return 경로를 사용하지 않는다.
     private func finishVoiceCommand(
         _ command: VoiceCommand, raw: String, destination: InsertDestination,
-        recorded: Duration, timeout: Duration, timing: DictationTiming
+        recorded: Duration, timeout: Duration, timing: DictationTiming, mode: String?
     ) async {
         let input = commandInput
         let origin = commandOrigin
@@ -512,17 +522,17 @@ final class Coordinator {
             case .edited(let text):
                 entry = DictationLog.entry(
                     raw: raw, outcome: .refined(text), recorded: recorded, at: loggedAt,
-                    timing: completeTiming, insertion: "음성 수정 · \(result.notice)"
+                    timing: completeTiming, insertion: "음성 수정 · \(result.notice)", mode: mode
                 )
             case .submitted:
                 entry = DictationLog.entry(
                     raw: raw, outcome: .transcribed("Enter"), recorded: recorded, at: loggedAt,
-                    timing: completeTiming, insertion: "음성 보내기 · \(result.notice)"
+                    timing: completeTiming, insertion: "음성 보내기 · \(result.notice)", mode: mode
                 )
             case .failed(let reason):
                 entry = DictationLog.failureEntry(
                     label: "음성 명령 중단", recorded: recorded, at: loggedAt,
-                    cause: reason, timing: completeTiming
+                    cause: reason, timing: completeTiming, mode: mode
                 )
             }
             appendLog(entry, to: url)

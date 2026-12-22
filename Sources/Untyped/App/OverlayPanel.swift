@@ -2,13 +2,16 @@ import AppKit
 import SwiftUI
 
 enum OverlayStatus: Equatable, Sendable {
-    case listening
+    /// mode는 기본 받아쓰기가 아닐 때 파형 아래에 보일 이름. 키를 잘못 눌렀는지 말하기 전에 알 수 있다.
+    case listening(mode: String?)
     case refining
     /// 삽입이 끝난 뒤 잠깐 보여주는 안내. 문구는 호출자가 정한다.
     case notice(String)
 
     /// pill의 높이. 미리보기가 없을 때는 모든 상태에서 같다.
     static let pillHeight: CGFloat = 52
+    /// 모드 이름 한 줄(11pt, 높이 14)과 아래 여백.
+    static let modeLabelHeight: CGFloat = 22
 
     /// 안내 문구는 파형·스피너보다 넓은 자리가 필요하다.
     var width: CGFloat {
@@ -20,7 +23,11 @@ enum OverlayStatus: Equatable, Sendable {
     /// 패널을 다시 재지 않고 pill만 안에서 늘어난다. 내용은 위 정렬이라 남는 자리는 투명하다.
     var panelSize: CGSize {
         switch self {
-        case .listening: CGSize(width: PreviewLayout.width, height: Self.pillHeight + PreviewLayout.height)
+        case .listening(let mode):
+            CGSize(
+                width: PreviewLayout.width,
+                height: Self.pillHeight + (mode == nil ? 0 : Self.modeLabelHeight) + PreviewLayout.height
+            )
         case .refining, .notice: CGSize(width: width, height: Self.pillHeight)
         }
     }
@@ -131,7 +138,7 @@ final class OverlayController {
 @MainActor
 @Observable
 private final class OverlayModel {
-    var status: OverlayStatus = .listening
+    var status: OverlayStatus = .listening(mode: nil)
     var level: Float = 0
     /// 듣는 중 파형 아래에 보여줄 잠정 전사. 비어 있으면 자리도 없다.
     var preview = ""
@@ -149,6 +156,13 @@ private struct OverlayView: View {
             VStack(spacing: 0) {
                 statusContent(seconds: seconds)
                     .frame(width: model.status.width, height: OverlayStatus.pillHeight)
+                if case .listening(let mode?) = model.status {
+                    Text(mode)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(height: OverlayStatus.modeLabelHeight, alignment: .top)
+                }
                 if !model.preview.isEmpty {
                     Text(model.preview)
                         .font(.system(size: PreviewLayout.fontSize))

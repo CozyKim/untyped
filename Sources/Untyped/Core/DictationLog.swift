@@ -49,7 +49,7 @@ enum DictationLog {
     static func entry(
         raw: String?, outcome: RefineOutcome, recorded: Duration,
         at date: Date, timeZone: TimeZone = .current, cause: String? = nil,
-        timing: DictationTiming? = nil, insertion: String? = nil
+        timing: DictationTiming? = nil, insertion: String? = nil, mode: String? = nil
     ) -> String {
         let status = switch outcome {
         case .refined: raw == nil ? "오디오에서 바로 다듬음" : "다듬음"
@@ -57,22 +57,22 @@ enum DictationLog {
         case .transcribed: "STT만"
         }
         let insertionLine = insertion.map { "입력: \($0)\n" } ?? ""
-        let sttLine = raw.map { "STT : \($0)\n" } ?? ""
         return """
         \(header(status: status, recorded: recorded, at: date, timeZone: timeZone))
-        \(timingLine(timing))\(causeLine(cause))\(insertionLine)\(sttLine)결과: \(outcome.text)
+        \(modeLine(mode))\(timingLine(timing))\(causeLine(cause))\(insertionLine)\(sttLine(raw))결과: \(outcome.text)
 
         """
     }
 
-    /// 아무것도 넣지 않은 받아쓰기 — 오디오를 한 요청으로 다듬다 실패해 원문도 결과도 없다.
+    /// 아무것도 넣지 않은 받아쓰기. 오디오를 다듬다 실패했으면 원문도 결과도 없다. 번역에 실패했으면 raw에
+    /// 원문이 있다 — 입력창에 남지 않은 말을 되찾을 곳이 여기뿐이다.
     static func failureEntry(
         label: String, recorded: Duration,
         at date: Date, timeZone: TimeZone = .current, cause: String? = nil,
-        timing: DictationTiming? = nil
+        timing: DictationTiming? = nil, raw: String? = nil, mode: String? = nil
     ) -> String {
         header(status: "삽입 안 함 (\(label))", recorded: recorded, at: date, timeZone: timeZone)
-            + "\n" + timingLine(timing) + causeLine(cause)
+            + "\n" + modeLine(mode) + timingLine(timing) + causeLine(cause) + sttLine(raw)
     }
 
     private static func header(
@@ -85,7 +85,16 @@ enum DictationLog {
         return "[\(formatter.string(from: date))] 녹음 \(recorded.tenths)초 · \(status)"
     }
 
-    /// 소요 시간은 헤더 바로 아래, 원인보다 먼저 둔다 — 헤더의 녹음 길이와 나란히 읽히고, 원인 줄이
+    /// 기본 받아쓰기가 아닌 모드의 이름. 헤더 바로 아래에 두어 무엇을 시도한 기록인지 먼저 읽게 한다.
+    private static func modeLine(_ mode: String?) -> String {
+        mode.map { "모드: \($0)\n" } ?? ""
+    }
+
+    private static func sttLine(_ raw: String?) -> String {
+        raw.map { "STT : \($0)\n" } ?? ""
+    }
+
+    /// 소요 시간은 헤더(모드가 있으면 그 줄) 바로 아래, 원인보다 먼저 둔다 — 헤더의 녹음 길이와 나란히 읽히고, 원인 줄이
     /// 말하는 "응답 없음"이 몇 초를 기다린 것인지가 바로 위에 있다. 없으면 줄을 만들지 않아
     /// 이전 형식과 같다.
     private static func timingLine(_ timing: DictationTiming?) -> String {

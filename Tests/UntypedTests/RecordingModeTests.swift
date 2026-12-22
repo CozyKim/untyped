@@ -101,6 +101,14 @@ struct RecordingModeTests {
         #expect(RecordingRoute.translate.destination == .frontmost)
     }
 
+    @Test func onlySpecialModesAreLabelled() {
+        #expect(mode(.frontmost).label == nil)
+        #expect(mode(.targetApp).label == nil)
+        #expect(mode(.literal).label == nil)
+        #expect(mode(.edit).label == "AI 수정")
+        #expect(mode(.translate) { $0.translateTarget = .simplifiedChinese }.label == "번역 → 중국어 간체")
+    }
+
     @Test func savingATargetMidRecordingDoesNotChangeTheSnapshot() {
         var config = AppConfig.defaultConfig
         config.translateTarget = .japanese
