@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+@testable import Untyped
+
+private func mode(_ route: RecordingRoute, _ change: (inout AppConfig) -> Void = { _ in }) -> RecordingMode {
+    var config = AppConfig.defaultConfig
+    change(&config)
+    return ModeResolver.resolve(route: route, settings: ModeSettings(config))
+}
+
+struct RecordingModeTests {
+    @Test func literalRouteNeverRecognizesCommandsOrSubmits() {
+        let literal = mode(.literal)
+        #expect(literal.command(for: "보내") == nil)
+        #expect(literal.command(for: "수정, 내일을 오늘로") == nil)
+        #expect(!literal.needsRawTranscript)
+        #expect(!literal.permitsAutomaticReturn)
+        #expect(RecordingRoute.literal.destination == .frontmost)
+    }
+
+    @Test func editRouteRequiresNoCommandAndCannotSubmit() {
+        let edit = mode(.edit) { $0.voiceCommandsEnabled = false }
+        #expect(edit.command(for: "내일을 오늘로 바꿔") == .edit("내일을 오늘로 바꿔"))
+        #expect(edit.command(for: "보내") == .edit("보내"))
+        #expect(edit.needsRawTranscript)
+        #expect(!edit.permitsAutomaticReturn)
+        #expect(RecordingRoute.edit.destination == .frontmost)
+    }
+
+    @Test func automaticRulesAreSnapshottedPerRecording() {
+        var config = AppConfig.defaultConfig
+        config.voiceCommandRules.editPhrases = ["고쳐"]
+        let settings = ModeSettings(config)
+        config.voiceCommandRules.editPhrases = ["수정"]
+        let dictation = ModeResolver.resolve(route: .frontmost, settings: settings)
+        #expect(dictation.command(for: "고쳐, 마지막 문장을 지워") == .edit("마지막 문장을 지워"))
+        #expect(dictation.command(for: "수정, 마지막 문장을 지워") == nil)
+        #expect(dictation.command(for: "보내") == .submit)
+        #expect(dictation.permitsAutomaticReturn)
+    }
+
+    @Test func disabledRecognitionKeepsWordsAsDictation() {
+        let target = mode(.targetApp) { $0.voiceCommandsEnabled = false }
+        #expect(target.command(for: "보내") == nil)
+        #expect(!target.needsRawTranscript)
+        #expect(RecordingRoute.targetApp.destination == .targetApp)
+    }
+
+    @Test func unrelatedRecordingKeysCannotEndAnEditSession() {
+        let now = ContinuousClock.now
+        let (state, _) = reduce(.idle, .keyDown, from: .edit, now: now, threshold: .zero)
+        let (unchanged, effect) = reduce(state, .keyUp, from: .literal, now: now, threshold: .zero)
+        #expect(unchanged == state)
+        #expect(effect == .none)
+        let (processing, stop) = reduce(state, .keyUp, from: .edit, now: now, threshold: .zero)
+        #expect(processing == .processing)
+        #expect(stop == .stopCaptureAndProcess(.edit))
+    }
+
+    @Test func savingAPromptMidRecordingDoesNotChangeTheSnapshot() {
+        var config = AppConfig.defaultConfig
+        config.systemPrompt = "처음"
+        let settings = ModeSettings(config)
+        config.systemPrompt = "나중"
+        #expect(ModeResolver.resolve(route: .frontmost, settings: settings).prompt.system == "처음")
+        #expect(ModeSettings(config).dictationPrompt.system == "나중")
+    }
+
+    @Test func takingOverARecordingChangesTheTaskButKeepsTheSnapshot() {
+        var config = AppConfig.defaultConfig
+        config.systemPrompt = "처음"
+        config.voiceCommandRules.editPhrases = ["고쳐"]
+        let settings = ModeSettings(config)
+        let edit = ModeResolver.resolve(route: .edit, settings: settings)
+        #expect(edit.task == .edit)
+        #expect(edit.prompt.system == "처음")
+        let target = ModeResolver.resolve(route: .targetApp, settings: settings)
+        #expect(target.command(for: "고쳐, 마지막 문장을 지워") == .edit("마지막 문장을 지워"))
+    }
+
+    @Test func enabledCommandsWithNoActiveRuleBehaveLikeNoCommands() {
+        let quiet = mode(.frontmost) {
+            $0.voiceCommandRules.editEnabled = false
+            $0.voiceCommandRules.submitEnabled = false
+        }
+        #expect(quiet.commandRules == nil)
+        #expect(!quiet.needsRawTranscript)
+        #expect(quiet.command(for: "보내") == nil)
+    }
+}

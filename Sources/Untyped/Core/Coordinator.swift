@@ -36,7 +36,9 @@ final class Coordinator {
     /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)는 싱크가 같아 어느 싱크가
     /// 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
     private var captureBackend: TranscriptionBackend = .apple
-    private var capturePolicy = RecordingPolicy(route: .frontmost, commandsEnabled: true, rules: .init())
+    /// 이번 녹음을 시작할 때의 설정과 그것으로 정한 처리 방식. 녹음 중 설정을 저장하면 다음 녹음부터 적용된다.
+    private var captureSettings: ModeSettings
+    private var captureMode: RecordingMode
     private var commandInput: VoiceCommandInput?
     private var commandOrigin: NSRunningApplication?
     private var commandOriginHasFocus: (() -> Bool)?
@@ -60,6 +62,9 @@ final class Coordinator {
 
     init(config: AppConfig) {
         self.config = config
+        let settings = ModeSettings(config)
+        self.captureSettings = settings
+        self.captureMode = ModeResolver.resolve(route: .frontmost, settings: settings)
         let client = Self.makeClient(config)
         self.refiner = client
         self.audioRefiner = client
@@ -181,7 +186,8 @@ final class Coordinator {
         state = next
         switch effect {
         case .startCapture:
-            configureCaptureIntent(route, commandsEnabled: config.voiceCommandsEnabled, rules: config.voiceCommandRules.normalized)
+            captureSettings = ModeSettings(config)
+            configureCaptureIntent(route)
             overlay.show(status: .listening)
             // 키를 누르는 순간 다듬기 서버를 깨운다. 말하는 동안 모델 로드와 프리픽스
             // 캐시가 끝나 있어야 전사 직후 바로 다듬을 수 있다. 결과는 기다리지 않는다.
@@ -195,7 +201,7 @@ final class Coordinator {
             warmUpSkipped = false
             if config.warmUpEnabled, config.transcriptionBackend.refinesText {
                 let refiner = refiner
-                let prompt = config.dictationPrompt
+                let prompt = captureMode.prompt
                 let startedAt = ContinuousClock.now
                 warmUpStartedAt = startedAt
                 Task { [weak self] in
@@ -212,8 +218,7 @@ final class Coordinator {
             captureSession += 1
             captureSetup = Task { await beginCapture() }
         case .changeCaptureIntent:
-            let previous = capturePolicy
-            configureCaptureIntent(route, commandsEnabled: previous.commandsEnabled, rules: previous.rules)
+            configureCaptureIntent(route)
         case .discardCapture:
             let session = captureSession
             let notice = rejectedPromotion ?? "녹음 취소됨"
@@ -239,13 +244,14 @@ final class Coordinator {
         overlay.showNotice(notice)
     }
 
-    private func configureCaptureIntent(_ route: RecordingRoute, commandsEnabled: Bool, rules: VoiceCommandRules) {
-        capturePolicy = RecordingPolicy(route: route, commandsEnabled: commandsEnabled, rules: rules)
+    /// 키를 이어받을 때도 부른다. 그때는 captureSettings를 새로 찍지 않아 처음 녹음의 설정을 유지한다.
+    private func configureCaptureIntent(_ route: RecordingRoute) {
+        captureMode = ModeResolver.resolve(route: route, settings: captureSettings)
         commandInput = nil
         commandOrigin = nil
         commandOriginHasFocus = nil
         commandTarget = nil
-        if capturePolicy.needsRawAudio {
+        if captureMode.needsRawTranscript {
             commandOrigin = NSWorkspace.shared.frontmostApplication
             let originInput = VoiceCommandInput.capture()
             commandOriginHasFocus = originInput?.isCurrent ?? VoiceCommandInput.captureFocus()
@@ -333,7 +339,7 @@ final class Coordinator {
 
         // 삽입 중에 설정이 교체돼도 로그는 실제로 다듬기를 시도한 서버를 가리켜야 한다.
         let refiner = refiner
-        let prompt = config.dictationPrompt
+        let prompt = captureMode.prompt
         let baseURL = config.baseURL
         let base: Duration = .seconds(config.refineTimeoutSeconds)
         // 2단계(Apple)는 원문이 있어 다듬기가 실패해도 원본을 넣는다. 1단계(LLM 오디오)는 원문이
@@ -351,7 +357,7 @@ final class Coordinator {
             guard !text.isEmpty else { reset(); return }
             raw = text
             timeout = refineTimeout(for: recorded, base: base)
-            if let command = capturePolicy.command(for: text) {
+            if let command = captureMode.command(for: text) {
                 await finishVoiceCommand(
                     command, raw: text, destination: destination, recorded: recorded,
                     timeout: timeout, timing: .appleOnly(transcription: transcription)
@@ -373,9 +379,9 @@ final class Coordinator {
             guard let (text, request) = await refineAudioOrGiveUp(
                 wav, timeout: timeout, recorded: recorded, refiner: refiner, baseURL: baseURL
             ) else { return }
-            if capturePolicy.needsRawAudio {
+            if captureMode.needsRawTranscript {
                 raw = text
-                if let command = capturePolicy.command(for: text) {
+                if let command = captureMode.command(for: text) {
                     await finishVoiceCommand(
                         command, raw: text, destination: destination, recorded: recorded,
                         timeout: timeout, timing: .llmAudio(request: request)
@@ -398,7 +404,7 @@ final class Coordinator {
         // 시작돼 예열 시각이 덮여 있을 수 있다.
         let warmUp = warmUpState(now: .now)
         let loggedAt = Date()
-        let pressReturn = capturePolicy.permitsAutomaticReturn && config.pressesReturn(for: destination, outcome: outcome)
+        let pressReturn = captureMode.permitsAutomaticReturn && config.pressesReturn(for: destination, outcome: outcome)
         var insertFailure: String?
         var insertionDiagnostic = ""
         let insertionTarget = destination == .targetApp ? targetAppName : "현재 앱"
@@ -536,11 +542,11 @@ final class Coordinator {
         refiner: any TextRefiner, baseURL: URL
     ) async -> (text: String, took: Duration)? {
         let audioRefiner = audioRefiner
-        let prompt = config.dictationPrompt
+        let prompt = captureMode.prompt
         let startedAt = ContinuousClock.now
-        let commandsEnabled = capturePolicy.needsRawAudio
+        let needsRawTranscript = captureMode.needsRawTranscript
         let result = await requestLLMText(timeout: timeout, {
-            if commandsEnabled { return try await audioRefiner.transcribe(wav: wav) }
+            if needsRawTranscript { return try await audioRefiner.transcribe(wav: wav) }
             return try await audioRefiner.refine(wav: wav, prompt: prompt)
         })
         let took = ContinuousClock.now - startedAt
