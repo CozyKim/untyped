@@ -1,0 +1,33 @@
+import Testing
+@testable import Untyped
+
+struct TonePromptTests {
+    @Test(arguments: [(Tone.formal, "합니다체"), (.casual, "해요체")])
+    func onlyTheLastRuleChanges(tone: Tone, ending: String) {
+        let lines = TonePrompt.spec(for: tone, customSystemPrompt: nil, includeExamples: true).system.split(separator: "\n")
+        let original = RefinementPrompt.defaultSystemPrompt.split(separator: "\n")
+        #expect(lines.count == original.count)
+        let changed = zip(lines, original).filter { $0 != $1 }.map(\.0)
+        #expect(changed.count == 1)
+        #expect(changed.first?.hasPrefix("4. ") == true)
+        #expect(changed.first?.contains(ending) == true)
+    }
+
+    @Test(arguments: Tone.allCases)
+    func examplesReuseTheDictationInputsAndKeepLists(tone: Tone) {
+        let examples = TonePrompt.spec(for: tone, customSystemPrompt: nil, includeExamples: true).examples
+        #expect(examples.count == 10)
+        #expect(examples.prefix(8).map(\.input) == RefinementPrompt.examples.map(\.input))
+        #expect(examples.contains(.init(input: "견적서 계약서 세금계산서", output: "견적서, 계약서, 세금계산서")))
+    }
+
+    @Test func customPromptGetsOneLineAndTonedExamples() {
+        let custom = TonePrompt.spec(for: .casual, customSystemPrompt: "내 규칙", includeExamples: true)
+        #expect(custom.system == "내 규칙\n문장 끝은 해요체('-어요', '-예요', '-세요')로 맞춘다. 뜻과 내용은 바꾸지 않는다.")
+        #expect(custom.examples == TonePrompt.spec(for: .casual, customSystemPrompt: nil, includeExamples: true).examples)
+    }
+
+    @Test func examplesFollowTheSetting() {
+        #expect(TonePrompt.spec(for: .formal, customSystemPrompt: "내 규칙", includeExamples: false).examples.isEmpty)
+    }
+}
