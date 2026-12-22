@@ -34,6 +34,7 @@ struct AppConfig: Codable, Equatable, Sendable {
     var voiceCommandRules = VoiceCommandRules()
     var editHotkey: KeyboardShortcut? = nil
     var literalHotkey: KeyboardShortcut? = nil
+    var translateHotkey: KeyboardShortcut? = nil
     /// 번역 전용 키로 말했을 때 옮길 언어.
     var translateTarget: TranslationTarget = .english
     /// nil이면 앱의 기본 프롬프트를 쓴다. 기본값과 같은 텍스트는 저장하지 않는다 —
@@ -86,6 +87,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         case voiceCommandRules = "voice_command_rules"
         case editHotkey = "edit_hotkey"
         case literalHotkey = "literal_hotkey"
+        case translateHotkey = "translate_hotkey"
         case translateTarget = "translate_target"
         case systemPrompt = "system_prompt"
         case includeExamples = "include_examples"
@@ -175,6 +177,7 @@ extension AppConfig {
         if let targetAppHotkey { result.append((.targetApp, targetAppHotkey)) }
         if let editHotkey { result.append((.edit, editHotkey)) }
         if let literalHotkey { result.append((.literal, literalHotkey)) }
+        if let translateHotkey { result.append((.translate, translateHotkey)) }
         return result
     }
 
@@ -233,6 +236,11 @@ extension AppConfig {
         literalHotkey = try? container.decodeIfPresent(KeyboardShortcut.self, forKey: .literalHotkey)
         if let key = literalHotkey, [hotkey, targetAppHotkey, editHotkey].compactMap({ $0 }).contains(where: { key.conflicts(with: $0) }) {
             literalHotkey = nil
+        }
+        translateHotkey = try? container.decodeIfPresent(KeyboardShortcut.self, forKey: .translateHotkey)
+        if let key = translateHotkey,
+           [hotkey, targetAppHotkey, editHotkey, literalHotkey].compactMap({ $0 }).contains(where: { key.conflicts(with: $0) }) {
+            translateHotkey = nil
         }
         // 문자열이 아니거나 모르는 언어여도 파일 전체를 거부하지 않고 기본값으로 읽는다.
         translateTarget = (try? container.decodeIfPresent(TranslationTarget.self, forKey: .translateTarget))

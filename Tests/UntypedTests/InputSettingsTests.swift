@@ -47,6 +47,29 @@ struct InputSettingsTests {
         #expect(config.apiKey == "keep")
     }
 
+    @Test func translateShortcutRoundTripsAndIsInstalled() throws {
+        var config = AppConfig.defaultConfig
+        #expect(config.recordingShortcuts[.translate] == nil)
+        config.translateHotkey = .chord(ShortcutChord(key: .t, modifiers: [.command, .shift]))
+        config.translateTarget = .japanese
+        let data = try JSONEncoder().encode(config)
+        #expect(try JSONDecoder().decode(AppConfig.self, from: data) == config)
+        #expect(config.inputValidationError == nil)
+        #expect(config.recordingShortcuts[.translate] == config.translateHotkey)
+    }
+
+    @Test func translateShortcutYieldsToExistingKeys() throws {
+        let json = #"{"base_url":"http://localhost/v1","model":"m","api_key":"keep","literal_hotkey":"right_command","translate_hotkey":"right_command"}"#
+        let decoded = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        #expect(decoded.literalHotkey == .modifier(.rightCommand))
+        #expect(decoded.translateHotkey == nil)
+
+        var config = AppConfig.defaultConfig
+        config.translateHotkey = config.hotkey
+        #expect(config.inputValidationError?.contains("번역 전용") == true)
+        #expect(config.recordingShortcuts[.translate] == nil)
+    }
+
     @Test func invalidOptionalShortcutDoesNotDiscardOtherSettings() throws {
         let json = #"{"base_url":"http://localhost/v1","model":"m","api_key":"keep","edit_hotkey":{"unknown":true},"literal_hotkey":"right_option"}"#
         let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))

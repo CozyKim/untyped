@@ -10,7 +10,7 @@ enum RecordingRoute: CaseIterable, Hashable, Sendable {
         switch self {
         case .frontmost: "기본 받아쓰기"
         case .targetApp: "앱으로 보내기"
-        case .edit: "수정 전용"
+        case .edit: "AI 수정"
         case .literal: "일반 받아쓰기 전용"
         case .translate: "번역 전용"
         }
