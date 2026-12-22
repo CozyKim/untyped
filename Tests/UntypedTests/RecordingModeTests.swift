@@ -41,6 +41,7 @@ struct RecordingModeTests {
 
     @Test func disabledRecognitionKeepsWordsAsDictation() {
         let target = mode(.targetApp) { $0.voiceCommandsEnabled = false }
+        #expect(target.permitsAutomaticReturn)
         #expect(target.command(for: "보내") == nil)
         #expect(!target.needsRawTranscript)
         #expect(RecordingRoute.targetApp.destination == .targetApp)
