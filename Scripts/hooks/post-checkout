@@ -1,0 +1,30 @@
+#!/bin/sh
+# 새 worktree에 로컬 전용 문서(docs, AGENTS.md, CLAUDE.md)를 본 체크아웃으로 링크한다.
+# git worktree add는 어떤 도구가 실행해도 이 훅을 부른다.
+# 설치(본 체크아웃 루트에서 한 번): ln -s ../../Scripts/hooks/post-checkout .git/hooks/post-checkout
+#
+# 이 훅의 종료 코드는 git 명령의 종료 코드가 되므로, 링크에 실패해도 알리기만 하고 0으로 끝낸다.
+
+[ "$3" = 1 ] || exit 0   # 파일 단위 checkout은 제외
+
+top=$(git rev-parse --show-toplevel) || exit 0
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
+main=$(dirname "$common")
+[ "$top" = "$main" ] && exit 0
+
+for name in docs AGENTS.md CLAUDE.md; do
+    target="$main/$name"
+    link="$top/$name"
+    [ -e "$target" ] || continue
+    [ -L "$link" ] && continue
+    if [ -e "$link" ]; then
+        # 이전 커밋처럼 문서를 추적하는 브랜치다. 새로 만들 때만 알린다.
+        case "$1" in
+            *[!0]*) ;;
+            *) echo "post-checkout: $name 이(가) 이미 있어 링크하지 않았습니다: $link" >&2 ;;
+        esac
+        continue
+    fi
+    ln -s "$target" "$link" || echo "post-checkout: $name 링크 실패: $link" >&2
+done
+exit 0
