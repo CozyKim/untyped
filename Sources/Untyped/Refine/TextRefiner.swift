@@ -3,27 +3,27 @@ import Foundation
 /// 입력도 출력도 순수 문자열이다. 오디오, 로케일, 삽입 대상 앱을 모른다.
 protocol TextRefiner: Sendable {
     var isAvailable: Bool { get async }
-    func refine(_ raw: String) async throws -> String
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String
     /// 서버가 모델을 메모리에 올리고 프리픽스를 캐시하도록 미리 건드린다. 결과는 버린다.
-    func warmUp() async
+    func warmUp(prompt: PromptSpec) async
     /// 예열과 같은 최소 요청이지만 실패를 던진다 — 주기적으로 모델을 건드려 유휴 TTL을 새로 시작하는
     /// keepalive가 실패 이유를 기록할 수 있어야 한다.
-    func keepAlive() async throws
+    func keepAlive(prompt: PromptSpec) async throws
     /// 서버가 모델을 올려 두었는지. `loaded`면 호출자가 예열을 건너뛴다. 확인할 방법이 없는
     /// 서버는 `unknown`이라 예열 동작이 그대로다.
     var health: LLMHealth { get async }
 }
 
 extension TextRefiner {
-    func warmUp() async {}
-    func keepAlive() async throws {}
+    func warmUp(prompt: PromptSpec) async {}
+    func keepAlive(prompt: PromptSpec) async throws {}
     var health: LLMHealth { get async { .unknown } }
 }
 
 /// 녹음 오디오(WAV 바이트)를 한 요청으로 다듬은 문장으로 만든다 — 전사와 다듬기를 오디오
 /// 입력을 받는 LLM이 한 번에 한다. 마이크도 포맷 변환도 모른다 — 완성된 파일 바이트만 받는다.
 protocol AudioRefiner: Sendable {
-    func refine(wav: Data) async throws -> String
+    func refine(wav: Data, prompt: PromptSpec) async throws -> String
     func transcribe(wav: Data) async throws -> String
 }
 
@@ -160,10 +160,11 @@ func requestLLMText(
 func refineOrFallback(
     _ raw: String,
     using refiner: (any TextRefiner)?,
+    prompt: PromptSpec,
     timeout: Duration
 ) async -> RefineOutcome {
     guard let refiner else { return .fallback(raw, .noRefiner) }
-    switch await requestLLMText(timeout: timeout, { try await refiner.refine(raw) }) {
+    switch await requestLLMText(timeout: timeout, { try await refiner.refine(raw, prompt: prompt) }) {
     case .text(let text): return .refined(text)
     case .failed(let reason): return .fallback(raw, reason)
     }

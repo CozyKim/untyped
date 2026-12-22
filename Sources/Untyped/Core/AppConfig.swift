@@ -272,3 +272,13 @@ extension AppConfig {
     /// keepalive 요청 간격. 꺼져 있으면 nil — 스케줄러는 이 값 하나만 보고 루프를 돌릴지 정한다.
     var keepAlivePeriod: Duration? { keepAliveEnabled ? keepAliveInterval.duration : nil }
 }
+
+extension AppConfig {
+    /// 받아쓰기를 다듬을 때 쓰는 프롬프트. 직접 고친 프롬프트에도 예시는 설정이 켜져 있으면 붙인다.
+    var dictationPrompt: PromptSpec {
+        PromptSpec(
+            system: systemPrompt ?? RefinementPrompt.defaultSystemPrompt,
+            examples: includeExamples ? RefinementPrompt.examples : []
+        )
+    }
+}

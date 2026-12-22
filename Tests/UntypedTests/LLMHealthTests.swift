@@ -86,7 +86,7 @@ func malformedOrUninformativeBodiesAreUnknown(json: String) {
 
 private struct PlainRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String { raw }
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String { raw }
 }
 
 @Test func refinersWithoutAHealthEndpointReportUnknownAndKeepWarmingUp() async {

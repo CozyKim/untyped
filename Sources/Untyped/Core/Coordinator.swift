@@ -123,8 +123,6 @@ final class Coordinator {
     private static func makeClient(_ config: AppConfig) -> OpenAICompatibleRefiner {
         OpenAICompatibleRefiner(
             baseURL: config.baseURL, model: config.model, apiKey: config.apiKeyOrNil,
-            systemPrompt: config.systemPrompt ?? RefinementPrompt.defaultSystemPrompt,
-            includeExamples: config.includeExamples,
             maxTokens: config.maxTokens
         )
     }
@@ -149,10 +147,11 @@ final class Coordinator {
     /// 다듬기 응답만 늦춘다.
     private func restartKeepAlive() {
         let refiner = refiner
+        let prompt = config.dictationPrompt
         keepAlive.start(
             every: config.keepAlivePeriod,
             isBusy: { [weak self] in self?.state != .idle },
-            touch: { try await refiner.keepAlive() }
+            touch: { try await refiner.keepAlive(prompt: prompt) }
         )
     }
 
@@ -196,12 +195,13 @@ final class Coordinator {
             warmUpSkipped = false
             if config.warmUpEnabled, config.transcriptionBackend.refinesText {
                 let refiner = refiner
+                let prompt = config.dictationPrompt
                 let startedAt = ContinuousClock.now
                 warmUpStartedAt = startedAt
                 Task { [weak self] in
                     let needsWarmUp = await refiner.health.needsWarmUp
                     if needsWarmUp {
-                        await refiner.warmUp()
+                        await refiner.warmUp(prompt: prompt)
                     }
                     // 다음 녹음이 이미 시작됐으면 그쪽 예열이 기준이므로 덮어쓰지 않는다.
                     guard let self, self.warmUpStartedAt == startedAt else { return }
@@ -333,6 +333,7 @@ final class Coordinator {
 
         // 삽입 중에 설정이 교체돼도 로그는 실제로 다듬기를 시도한 서버를 가리켜야 한다.
         let refiner = refiner
+        let prompt = config.dictationPrompt
         let baseURL = config.baseURL
         let base: Duration = .seconds(config.refineTimeoutSeconds)
         // 2단계(Apple)는 원문이 있어 다듬기가 실패해도 원본을 넣는다. 1단계(LLM 오디오)는 원문이
@@ -359,7 +360,7 @@ final class Coordinator {
             }
             if captureBackend.refinesText {
                 let refinementStartedAt = ContinuousClock.now
-                outcome = await refineOrFallback(text, using: refiner, timeout: timeout)
+                outcome = await refineOrFallback(text, using: refiner, prompt: prompt, timeout: timeout)
                 timing = .apple(transcription: transcription, refinement: .now - refinementStartedAt)
             } else {
                 outcome = .transcribed(text)
@@ -382,7 +383,7 @@ final class Coordinator {
                     return
                 }
                 let startedAt = ContinuousClock.now
-                outcome = await refineOrFallback(text, using: refiner, timeout: timeout)
+                outcome = await refineOrFallback(text, using: refiner, prompt: prompt, timeout: timeout)
                 timing = .llmAudio(request: request + (.now - startedAt))
             } else {
                 raw = nil
@@ -535,11 +536,12 @@ final class Coordinator {
         refiner: any TextRefiner, baseURL: URL
     ) async -> (text: String, took: Duration)? {
         let audioRefiner = audioRefiner
+        let prompt = config.dictationPrompt
         let startedAt = ContinuousClock.now
         let commandsEnabled = capturePolicy.needsRawAudio
         let result = await requestLLMText(timeout: timeout, {
             if commandsEnabled { return try await audioRefiner.transcribe(wav: wav) }
-            return try await audioRefiner.refine(wav: wav)
+            return try await audioRefiner.refine(wav: wav, prompt: prompt)
         })
         let took = ContinuousClock.now - startedAt
         switch result {

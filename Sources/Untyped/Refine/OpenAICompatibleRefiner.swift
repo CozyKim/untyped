@@ -9,8 +9,6 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
     let baseURL: URL
     let model: String
     let apiKey: String?
-    let systemPrompt: String
-    let includeExamples: Bool
     let maxTokens: Int
 
     /// 텍스트 경로는 문자열 메시지만, 오디오 경로는 오디오 파트가 섞인 메시지를 보낸다. 나머지 필드는 같다.
@@ -63,26 +61,23 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
     /// 실제 요청과 같은 프리픽스로 1토큰만 요청한다. 메모리가 부족한 기기에서는 모델이
     /// 스왑에 밀려나 첫 응답이 수 초~수십 초 걸리는데, 녹음하는 동안 그 비용을 미리 치르고
     /// 프리픽스 블록도 캐시에 올려 두면 전사가 끝났을 때 곧바로 다듬을 수 있다.
-    func warmUp() async {
-        try? await keepAlive()
+    func warmUp(prompt: PromptSpec) async {
+        try? await keepAlive(prompt: prompt)
     }
 
     /// 예열과 바이트 단위로 같은 1토큰 요청. 모델이 실제로 접근돼 서버의 유휴 TTL이 새로 시작하고
     /// 프리픽스 캐시도 유지된다. 응답 본문은 읽지 않는다 — 1토큰이라 finish_reason이 length인 것이
     /// 정상이고, 서버가 요청을 받아 줬는지(HTTP 200)만 중요하다.
-    func keepAlive() async throws {
-        let request = try chatRequest(for: ".", maxTokens: 1)
+    func keepAlive(prompt: PromptSpec) async throws {
+        let request = try chatRequest(for: ".", prompt: prompt, maxTokens: 1)
         let (_, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw RefinerError.badStatus(0) }
         guard http.statusCode == 200 else { throw RefinerError.badStatus(http.statusCode) }
     }
 
-    private func chatRequest(for raw: String, maxTokens: Int) throws -> URLRequest {
+    private func chatRequest(for raw: String, prompt: PromptSpec, maxTokens: Int) throws -> URLRequest {
         try chatCompletionsRequest(
-            messages: RefinementPrompt.messages(
-                for: raw, systemPrompt: systemPrompt, includeExamples: includeExamples
-            ),
-            maxTokens: maxTokens
+            messages: RefinementPrompt.messages(for: raw, prompt: prompt), maxTokens: maxTokens
         )
     }
 
@@ -102,8 +97,8 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
         return request
     }
 
-    func refine(_ raw: String) async throws -> String {
-        try await completionText(for: chatRequest(for: raw, maxTokens: maxTokens))
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String {
+        try await completionText(for: chatRequest(for: raw, prompt: prompt, maxTokens: maxTokens))
     }
 
     func edit(_ text: String, instruction: String) async throws -> String {
@@ -124,12 +119,9 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
 
     /// 녹음 전체를 같은 프롬프트·예시 뒤에 붙여 한 요청으로 다듬는다. 출력 상한도 같다 —
     /// 결과가 그보다 길면 잘린 채 넣지 않고 실패로 처리해 사용자가 상한을 올리게 한다.
-    func refine(wav: Data) async throws -> String {
+    func refine(wav: Data, prompt: PromptSpec) async throws -> String {
         try await completionText(for: chatCompletionsRequest(
-            messages: RefinementPrompt.audioMessages(
-                wav: wav, systemPrompt: systemPrompt, includeExamples: includeExamples
-            ),
-            maxTokens: maxTokens
+            messages: RefinementPrompt.audioMessages(wav: wav, prompt: prompt), maxTokens: maxTokens
         ))
     }
 
