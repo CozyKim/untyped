@@ -13,11 +13,12 @@ struct TonePromptTests {
         #expect(changed.first?.contains(ending) == true)
     }
 
-    @Test(arguments: Tone.allCases)
-    func examplesReuseTheDictationInputsAndKeepLists(tone: Tone) {
+    @Test(arguments: [(Tone.formal, "회의실을 3층으로 잡아 주십시오"), (.casual, "회의실을 3층으로 잡아 주세요")])
+    func examplesReuseTheDictationInputsAndKeepLists(tone: Tone, output: String) {
         let examples = TonePrompt.spec(for: tone, customSystemPrompt: nil, includeExamples: true).examples
         #expect(examples.count == 10)
         #expect(examples.prefix(8).map(\.input) == RefinementPrompt.examples.map(\.input))
+        #expect(examples.contains(.init(input: "그 뭐지 그 회의실을 음 3층으로 잡아줘", output: output)))
         #expect(examples.contains(.init(input: "견적서 계약서 세금계산서", output: "견적서, 계약서, 세금계산서")))
     }
 
