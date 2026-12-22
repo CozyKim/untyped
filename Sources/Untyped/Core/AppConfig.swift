@@ -312,6 +312,13 @@ extension AppConfig {
         TonePrompt.spec(for: tone, customSystemPrompt: systemPrompt, includeExamples: includeExamples)
     }
 
+    /// 말투를 맞출 앱을 정중하게로 더한다. 이미 있으면 고른 말투를 지키고 false를 돌려준다.
+    mutating func addTone(forApp bundleID: String) -> Bool {
+        guard !appTones.contains(where: { $0.bundleID == bundleID }) else { return false }
+        appTones.append(AppTone(bundleID: bundleID, tone: .formal))
+        return true
+    }
+
     /// 받아쓰기를 다듬을 때 쓰는 프롬프트. 직접 고친 프롬프트에도 예시는 설정이 켜져 있으면 붙인다.
     var dictationPrompt: PromptSpec {
         PromptSpec(

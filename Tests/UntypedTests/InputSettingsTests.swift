@@ -56,6 +56,17 @@ struct InputSettingsTests {
         #expect(String(decoding: data, as: UTF8.self).contains(#""bundle_id":"com.apple.mail""#))
     }
 
+    @Test func addingAnAppTwiceKeepsItsTone() {
+        var config = AppConfig.defaultConfig
+        let added = config.addTone(forApp: "com.apple.mail")
+        #expect(added)
+        #expect(config.appTones == [AppTone(bundleID: "com.apple.mail", tone: .formal)])
+        config.appTones[0].tone = .casual
+        let addedAgain = config.addTone(forApp: "com.apple.mail")
+        #expect(!addedAgain)
+        #expect(config.appTones == [AppTone(bundleID: "com.apple.mail", tone: .casual)])
+    }
+
     /// 모르는 말투, 빠진 ID, 엉뚱한 타입, 빈 ID, 같은 앱 두 번. 그 항목만 버리고 API 키 등은 유지한다.
     @Test(arguments: [
         (#"[{"bundle_id":"a","tone":"formal"},{"bundle_id":"b","tone":"rude"},{"tone":"casual"},3,{"bundle_id":"","tone":"casual"},{"bundle_id":"a","tone":"casual"},{"bundle_id":"c","tone":"casual"}]"#,

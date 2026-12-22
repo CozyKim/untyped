@@ -58,7 +58,7 @@ struct SettingsView: View {
                     .font(.system(.body, design: .monospaced))
                     .frame(minHeight: 180)
                 Toggle("기본 예시 포함", isOn: $draft.config.includeExamples)
-                Text("예시는 기본 규칙(정정 삭제, 군말 제거, 용어 복원)을 보여줍니다. 번역처럼 성격이 다른 지시를 쓸 때는 끄세요.")
+                Text("예시는 기본 규칙(정정 삭제, 군말 제거, 용어 복원)을 보여줍니다. 번역처럼 성격이 다른 지시를 쓸 때는 끄세요. 앱별 말투를 쓰는 앱에서는 예시도 그 말투로 바꿔 보냅니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 DisclosureGroup("기본 예시 보기") {
@@ -159,22 +159,14 @@ struct SettingsView: View {
                 LabeledContent("대상 앱") {
                     HStack(spacing: 8) {
                         if let bundleID = draft.config.targetAppBundleID {
-                            if let icon = TargetApp.icon(bundleID: bundleID) {
-                                Image(nsImage: icon)
-                                    .resizable()
-                                    .frame(width: 20, height: 20)
-                            }
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(TargetApp.displayName(bundleID: bundleID))
-                                Text(bundleID)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                            appLabel(bundleID)
                         } else {
                             Text("선택된 앱 없음").foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("앱 선택…", action: chooseTargetApp)
+                        Button("앱 선택…") {
+                            if let bundleID = chooseApp() { draft.config.targetAppBundleID = bundleID }
+                        }
                     }
                 }
                 Text("이 키로 받아쓰면 대상 앱으로 전환해 넣은 뒤 원래 앱으로 돌아옵니다. 대상 앱이 실행 중이 아니면 녹음을 시작하지 않습니다.")
@@ -182,6 +174,37 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 Toggle("넣은 뒤 Return 누르기", isOn: $draft.config.targetAppPressReturn)
                 Text("대상 앱이 터미널이면 명령이 실행됩니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("앱별 말투") {
+                if draft.config.appTones.isEmpty {
+                    Text("지정한 앱 없음").foregroundStyle(.secondary)
+                }
+                ForEach($draft.config.appTones, id: \.bundleID) { $entry in
+                    let name = TargetApp.displayName(bundleID: entry.bundleID)
+                    HStack(spacing: 8) {
+                        appLabel(entry.bundleID)
+                        Spacer()
+                        Picker("\(name) 말투", selection: $entry.tone) {
+                            ForEach(Tone.allCases, id: \.self) { tone in
+                                Text(tone.displayName).tag(tone)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        Button("삭제") { draft.config.appTones.removeAll { $0.bundleID == entry.bundleID } }
+                            .accessibilityLabel("\(name) 말투 삭제")
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("앱 추가…") {
+                        guard let bundleID = chooseApp() else { return }
+                        if !draft.config.addTone(forApp: bundleID) { errorMessage = "이미 목록에 있는 앱입니다" }
+                    }
+                }
+                Text("목록에 있는 앱에 받아쓸 때 문장 끝을 맞춥니다. 정중하게는 ‘-습니다’, 편하게는 ‘-어요’입니다. 앱으로 보내기는 대상 앱의 말투를 씁니다. Apple 음성 인식만 쓰는 방식에서는 적용되지 않습니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -236,20 +259,37 @@ struct SettingsView: View {
         })
     }
 
-    /// /Applications에서 .app을 고르게 한다. 파일에는 bundle ID만 저장하므로 여기서 읽어 둔다.
-    private func chooseTargetApp() {
+    /// 앱 아이콘과 이름, bundle ID. 삭제된 앱도 bundle ID로 알아볼 수 있다.
+    @ViewBuilder
+    private func appLabel(_ bundleID: String) -> some View {
+        if let icon = TargetApp.icon(bundleID: bundleID) {
+            Image(nsImage: icon)
+                .resizable()
+                .frame(width: 20, height: 20)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(TargetApp.displayName(bundleID: bundleID))
+            Text(bundleID)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// /Applications에서 .app을 고르게 하고 bundle ID를 돌려준다. 파일에는 bundle ID만 저장한다.
+    /// 취소하거나 읽을 수 없으면 nil이다.
+    private func chooseApp() -> String? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(filePath: "/Applications")
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
         guard let bundleID = Bundle(url: url)?.bundleIdentifier else {
             errorMessage = "앱 정보를 읽을 수 없습니다"
-            return
+            return nil
         }
-        draft.config.targetAppBundleID = bundleID
         errorMessage = nil
+        return bundleID
     }
 
     private func save() -> Bool {
