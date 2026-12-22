@@ -60,6 +60,7 @@ struct VoiceEditRequestTests {
         let body = try #require(JSONSerialization.jsonObject(with: VoiceEditServer.sentBody) as? [String: Any])
         let messages = try #require(body["messages"] as? [[String: String]])
         #expect(messages.count == 2)
+        #expect(messages[0]["content"] == VoiceEditPrompt.messages(text: "", instruction: "")[0].content)
         let data = try #require(messages[1]["content"]?.data(using: .utf8))
         let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: String])
         #expect(payload["text"] == "\n내일 회의\n다른 문장\n")
@@ -88,6 +89,9 @@ struct VoiceEditRequestTests {
         let body = try #require(JSONSerialization.jsonObject(with: VoiceEditServer.sentBody) as? [String: Any])
         let messages = try #require(body["messages"] as? [[String: Any]])
         #expect(messages.count == 2)
+        // 다듬기 프롬프트로 전사하면 '수정' 같은 말이 명령으로 가려지기 전에 사라질 수 있다.
+        let system = try #require(messages[0]["content"] as? String)
+        #expect(VoiceEditPrompt.audioMessages(wav: Data())[0].content == .text(system))
         let parts = try #require(messages[1]["content"] as? [[String: Any]])
         let audio = try #require(parts[0]["input_audio"] as? [String: String])
         #expect(audio["data"] == "AQI=")

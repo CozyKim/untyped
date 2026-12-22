@@ -66,6 +66,11 @@ struct RecordingModeTests {
         #expect(ModeSettings(config).dictationPrompt.system == "나중")
     }
 
+    @Test(arguments: RecordingRoute.allCases)
+    func everyKeyUsesTheConfiguredPrompt(route: RecordingRoute) {
+        #expect(mode(route) { $0.systemPrompt = "직접 고친 프롬프트" }.prompt.system == "직접 고친 프롬프트")
+    }
+
     @Test func takingOverARecordingChangesTheTaskButKeepsTheSnapshot() {
         var config = AppConfig.defaultConfig
         config.systemPrompt = "처음"
