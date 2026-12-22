@@ -111,7 +111,7 @@ Settings → **음성 명령** has independent edit/submit toggles and one trigg
 
 Settings → **전용 녹음 단축키** offers optional edit and literal-dictation recording keys, both unset initially. The edit key accepts instructions without an edit prefix and applies them to the current field; the literal key inserts even command words as body text and never automatically presses Return. Existing transcription/refinement settings still apply. There is no submit shortcut; use Enter.
 
-All four recording keys support a standalone modifier or a modifier/key chord (e.g. ⌘⇧E for edit and ⌘⇧D for literal dictation). Click **키 입력** and press the actual shortcut; a single modifier is captured on release with its left/right identity. Escape, Cancel or leaving Settings preserves the old value. Runtime recording shortcuts are suspended during capture and restored afterward. Click Save to persist the new binding. Chord key events are consumed, not typed into the focused app. Hold/tap-to-toggle works as with the existing key. Modifier-only combinations such as left Shift + right Command preserve each physical side and can coexist with contained standalone bindings; the more specific combination takes over a provisional held recording without starting a second microphone. Failed target-app promotions discard the provisional recording instead of inserting into the original field. Duplicate shortcuts and standalone-modifier/ordinary-key-chord overlaps are rejected: with a bare right Option binding, use chords without Option or change that bare binding to a chord. Ambiguous edit/submit phrases are also rejected. Saving during a recording affects the next recording, preserving the initiating key's release. Old modifier-string configuration remains compatible; chords are encoded as objects containing `key` and `modifiers`.
+All four recording keys support a standalone modifier or a modifier/key chord (e.g. ⌘⇧E for edit and ⌘⇧D for literal dictation). Click **키 입력** and press the actual shortcut; a single modifier is captured on release with its left/right identity. Escape, Cancel or leaving Settings preserves the old value. Runtime recording shortcuts are suspended during capture and restored afterward. Click Save to persist the new binding. Chord key events are consumed, not typed into the focused app. Hold/tap-to-toggle works as with the existing key. Modifier-only combinations such as left Shift + right Command preserve each physical side and can coexist with contained standalone bindings; the more specific combination takes over a provisional held recording without starting a second microphone. Failed target-app promotions discard the provisional recording instead of inserting into the original field. Duplicate shortcuts and standalone-modifier/ordinary-key-chord overlaps are rejected: with a bare right Option binding, use chords without Option or change that bare binding to a chord. Ambiguous edit/submit phrases are also rejected. Command rules, shortcuts and prompts saved during a recording take effect from the next recording, preserving the initiating key's release. Old modifier-string configuration remains compatible; chords are encoded as objects containing `key` and `modifiers`.
 
 ## Configuration
 
@@ -205,6 +205,8 @@ Sources/Untyped/
               PermissionStatus.swift   mic / Accessibility checks
               LoginItem.swift          macOS login item (launch at login)
   Core/       DictationState.swift     state machine — pure function
+              RecordingMode.swift      decides how this recording is handled from the key and settings — pure function
+              ModeExecutor.swift       runs a transcript or audio through that mode
               Coordinator.swift        the only place that wires components together
               AppConfig.swift          config.json read/write
               DictationLog.swift       dictation.log
@@ -219,6 +221,7 @@ Sources/Untyped/
               LLMHealth.swift          parse origin/health — skip warm-up when a model is loaded
               KeepAlive.swift          interval choices + the loop that touches the model so its idle TTL restarts
               OpenAICompatibleRefiner.swift   refine text, or refine audio in one request, on the same server
+              PromptSpec.swift         system prompt and examples passed with each request
               RefinementPrompt.swift   4 rules + glossary + 8 few-shot pairs; text or audio as the final turn
               MultipartChatMessage.swift  chat message whose content is a string or `input_audio`/`text` parts
   Output/     TextInserter.swift       clipboard write → ⌘V → optional Return (restore only on pre-paste failure)

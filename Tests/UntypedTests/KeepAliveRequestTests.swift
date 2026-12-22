@@ -43,10 +43,12 @@ private final class StubServer: URLProtocol {
     }
 }
 
-private func makeRefiner(includeExamples: Bool = true) -> OpenAICompatibleRefiner {
+private let prompt = PromptSpec(system: "다듬는다.", examples: RefinementPrompt.examples)
+
+private func makeRefiner() -> OpenAICompatibleRefiner {
     OpenAICompatibleRefiner(
         baseURL: URL(string: "http://\(StubServer.host)/v1")!, model: "m", apiKey: "sk-test",
-        systemPrompt: "다듬는다.", includeExamples: includeExamples, maxTokens: 900
+        maxTokens: 900
     )
 }
 
@@ -59,7 +61,7 @@ struct KeepAliveRequestTests {
     }
 
     @Test func keepAliveSendsAOneTokenChatCompletionWithTheRefinementPrefix() async throws {
-        try await makeRefiner().keepAlive()
+        try await makeRefiner().keepAlive(prompt: prompt)
 
         let sent = try #require(StubServer.lastRequest)
         #expect(sent.method == "POST")
@@ -78,7 +80,7 @@ struct KeepAliveRequestTests {
     }
 
     @Test func keepAliveWithoutExamplesSendsOnlyPromptAndDot() async throws {
-        try await makeRefiner(includeExamples: false).keepAlive()
+        try await makeRefiner().keepAlive(prompt: PromptSpec(system: "다듬는다.", examples: []))
 
         let sent = try #require(StubServer.lastRequest)
         let body = try #require(JSONSerialization.jsonObject(with: sent.body) as? [String: Any])
@@ -90,14 +92,14 @@ struct KeepAliveRequestTests {
         // 예열은 결과를 버리지만 keepalive는 실패 이유를 기록해야 하므로 상태 코드를 던진다.
         StubServer.status = 503
         await #expect(throws: RefinerError.self) {
-            try await makeRefiner().keepAlive()
+            try await makeRefiner().keepAlive(prompt: prompt)
         }
         #expect(StubServer.lastRequest?.path == "/v1/chat/completions")
     }
 
     @Test func warmUpSendsTheSameRequestAndSwallowsFailure() async {
         StubServer.status = 503
-        await makeRefiner().warmUp()
+        await makeRefiner().warmUp(prompt: prompt)
         let sent = StubServer.lastRequest
         #expect(sent?.method == "POST")
         #expect(sent?.path == "/v1/chat/completions")
@@ -107,20 +109,19 @@ struct KeepAliveRequestTests {
 @Test func keepAliveThrowsWhenTheServerIsUnreachable() async {
     // 스텁 없이 실제로 닫힌 포트에 보낸다 — 연결 거부가 그대로 올라와야 루프가 이유를 기록한다.
     let refiner = OpenAICompatibleRefiner(
-        baseURL: URL(string: "http://127.0.0.1:1/v1")!, model: "m", apiKey: nil,
-        systemPrompt: "p", includeExamples: false, maxTokens: 1
+        baseURL: URL(string: "http://127.0.0.1:1/v1")!, model: "m", apiKey: nil, maxTokens: 1
     )
     await #expect(throws: URLError.self) {
-        try await refiner.keepAlive()
+        try await refiner.keepAlive(prompt: prompt)
     }
 }
 
 private struct PlainRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String { raw }
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String { raw }
 }
 
 @Test func refinersWithoutKeepAliveDoNothing() async throws {
     // 프로토콜 기본값 — 서버를 모르는 구현체는 아무 요청도 보내지 않고 실패도 하지 않는다.
-    try await PlainRefiner().keepAlive()
+    try await PlainRefiner().keepAlive(prompt: prompt)
 }

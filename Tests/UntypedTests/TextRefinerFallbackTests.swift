@@ -2,16 +2,18 @@ import Testing
 import Foundation
 @testable import Untyped
 
+private let prompt = PromptSpec(system: "규칙", examples: [])
+
 private struct ThrowingRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String {
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String {
         throw URLError(.cannotConnectToHost)
     }
 }
 
 private struct SlowRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String {
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String {
         try await Task.sleep(for: .seconds(10))
         return "늦게 온 결과"
     }
@@ -19,12 +21,12 @@ private struct SlowRefiner: TextRefiner {
 
 private struct EchoRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String { "다듬음: " + raw }
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String { "다듬음: " + raw }
 }
 
 private struct SlowButReturningRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String {
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String {
         try await Task.sleep(for: .milliseconds(100))
         return "다듬음: " + raw
     }
@@ -32,48 +34,48 @@ private struct SlowButReturningRefiner: TextRefiner {
 
 private struct TruncatedRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String { throw RefinerError.truncated }
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String { throw RefinerError.truncated }
 }
 
 private struct EmptyResultRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String { "" }
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String { "" }
 }
 
 private struct WhitespaceOnlyRefiner: TextRefiner {
     var isAvailable: Bool { get async { true } }
-    func refine(_ raw: String) async throws -> String { "   \n  " }
+    func refine(_ raw: String, prompt: PromptSpec) async throws -> String { "   \n  " }
 }
 
 @Test func throwingRefinerFallsBackToRawText() async {
-    let out = await refineOrFallback("원본 전사", using: ThrowingRefiner(), timeout: .seconds(5))
+    let out = await refineOrFallback("원본 전사", using: ThrowingRefiner(), prompt: prompt, timeout: .seconds(5))
     #expect(out == .fallback("원본 전사", .failed(detail: "연결 거부 — 로컬 LLM 서버가 실행 중이 아님")))
 }
 
 @Test func timeoutFallsBackToRawText() async {
-    let out = await refineOrFallback("원본 전사", using: SlowRefiner(), timeout: .milliseconds(200))
+    let out = await refineOrFallback("원본 전사", using: SlowRefiner(), prompt: prompt, timeout: .milliseconds(200))
     #expect(out == .fallback("원본 전사", .timeout))
 }
 
 @Test func missingRefinerFallsBackToRawText() async {
-    let out = await refineOrFallback("원본 전사", using: nil, timeout: .seconds(5))
+    let out = await refineOrFallback("원본 전사", using: nil, prompt: prompt, timeout: .seconds(5))
     #expect(out == .fallback("원본 전사", .noRefiner))
 }
 
 @Test func workingRefinerResultIsUsed() async {
-    let out = await refineOrFallback("원본 전사", using: EchoRefiner(), timeout: .seconds(5))
+    let out = await refineOrFallback("원본 전사", using: EchoRefiner(), prompt: prompt, timeout: .seconds(5))
     #expect(out == .refined("다듬음: 원본 전사"))
 }
 
 @Test func realisticRefinerWithComfortableTimeoutSucceeds() async {
-    let out = await refineOrFallback("원본 전사", using: SlowButReturningRefiner(), timeout: .seconds(5))
+    let out = await refineOrFallback("원본 전사", using: SlowButReturningRefiner(), prompt: prompt, timeout: .seconds(5))
     #expect(out == .refined("다듬음: 원본 전사"))
 }
 
 @Test func cancelAllExitsFastAfterRefinerCompletes() async {
     let clock = ContinuousClock()
     let elapsed = await clock.measure {
-        _ = await refineOrFallback("원본 전사", using: SlowButReturningRefiner(), timeout: .seconds(5))
+        _ = await refineOrFallback("원본 전사", using: SlowButReturningRefiner(), prompt: prompt, timeout: .seconds(5))
     }
     // 100ms 다듬기 + 측정 오버헤드. 5초 타임아웃이 드레인되지 않으므로 1초 이내
     #expect(elapsed < .seconds(1))
@@ -82,19 +84,19 @@ private struct WhitespaceOnlyRefiner: TextRefiner {
 @Test func cancelAllExitsFastAfterTimeout() async {
     let clock = ContinuousClock()
     let elapsed = await clock.measure {
-        _ = await refineOrFallback("원본 전사", using: SlowRefiner(), timeout: .milliseconds(200))
+        _ = await refineOrFallback("원본 전사", using: SlowRefiner(), prompt: prompt, timeout: .milliseconds(200))
     }
     // 200ms 타임아웃 + 측정 오버헤드. 10초 다듬기가 드레인되지 않으므로 2초 이내
     #expect(elapsed < .seconds(2))
 }
 
 @Test func emptyResultFallsBackToRawText() async {
-    let out = await refineOrFallback("원본 전사", using: EmptyResultRefiner(), timeout: .seconds(5))
+    let out = await refineOrFallback("원본 전사", using: EmptyResultRefiner(), prompt: prompt, timeout: .seconds(5))
     #expect(out == .fallback("원본 전사", .emptyResult))
 }
 
 @Test func whitespaceOnlyResultFallsBackToRawText() async {
-    let out = await refineOrFallback("원본 전사", using: WhitespaceOnlyRefiner(), timeout: .seconds(5))
+    let out = await refineOrFallback("원본 전사", using: WhitespaceOnlyRefiner(), prompt: prompt, timeout: .seconds(5))
     #expect(out == .fallback("원본 전사", .emptyResult))
 }
 
@@ -111,7 +113,7 @@ private struct WhitespaceOnlyRefiner: TextRefiner {
 
 @Test func truncatedResultFallsBackWithItsOwnReason() async {
     // 최대 토큰을 넘어 잘린 경우는 사용자가 설정을 올려 고칠 수 있으므로 이유를 구분한다.
-    let out = await refineOrFallback("원본 전사", using: TruncatedRefiner(), timeout: .seconds(5))
+    let out = await refineOrFallback("원본 전사", using: TruncatedRefiner(), prompt: prompt, timeout: .seconds(5))
     #expect(out == .fallback("원본 전사", .truncated))
 }
 

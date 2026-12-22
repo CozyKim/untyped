@@ -36,31 +36,31 @@ enum RefinementPrompt {
 
     /// few-shot 예시. 규칙 하나씩을 시연한다. 설정 창이 읽기 전용으로 보여주므로
     /// 순서와 내용이 곧 사용자가 보는 목록이다.
-    static let examples: [(input: String, output: String)] = [
+    static let examples: [PromptSpec.Example] = [
         // 1. 짧은 문장의 정정
-        ("어 내일 아침에 자료를 보내드릴게요 아니 오늘 저녁에 자료를 보내드릴게요",
-         "오늘 저녁에 자료를 보내드릴게요"),
+        .init(input: "어 내일 아침에 자료를 보내드릴게요 아니 오늘 저녁에 자료를 보내드릴게요",
+              output: "오늘 저녁에 자료를 보내드릴게요"),
         // 2. 필러만 있는 경우
-        ("그 뭐지 그 회의실을 음 3층으로 잡아줘",
-         "회의실을 3층으로 잡아줘"),
+        .init(input: "그 뭐지 그 회의실을 음 3층으로 잡아줘",
+              output: "회의실을 3층으로 잡아줘"),
         // 3. 문장 일부만 정정되고 나머지는 보존
-        ("보고서는 김 대리가 쓰고 발표는 이 과장이 하기로 했는데 아니 발표도 김 대리가 합니다",
-         "보고서는 김 대리가 쓰고 발표도 김 대리가 합니다"),
+        .init(input: "보고서는 김 대리가 쓰고 발표는 이 과장이 하기로 했는데 아니 발표도 김 대리가 합니다",
+              output: "보고서는 김 대리가 쓰고 발표도 김 대리가 합니다"),
         // 4. 음차된 개발 용어를 영문으로
-        ("제플로이는 스테이징에 먼저 하고 프로덕션은 그 다음에 하고 로그도 체크해주세요",
-         "deploy는 staging에 먼저 하고 production은 그 다음에 하고 log도 확인해주세요"),
+        .init(input: "제플로이는 스테이징에 먼저 하고 프로덕션은 그 다음에 하고 로그도 체크해주세요",
+              output: "deploy는 staging에 먼저 하고 production은 그 다음에 하고 log도 확인해주세요"),
         // 5. 영어 용어가 없는 순수 한국어 - 손대지 않는다
-        ("이번 분기 목표는 신규 사용자 확보하고 이탈률을 낮추는 겁니다",
-         "이번 분기 목표는 신규 사용자 확보하고 이탈률을 낮추는 겁니다"),
+        .init(input: "이번 분기 목표는 신규 사용자 확보하고 이탈률을 낮추는 겁니다",
+              output: "이번 분기 목표는 신규 사용자 확보하고 이탈률을 낮추는 겁니다"),
         // 6. 주제가 전환되는 정정 - 앞 절을 통째로 버린다
-        ("엑셀로 정리하려고 했는데 아 아니다 그게 아니라 대시보드로 보여주고 싶어",
-         "대시보드로 보여주고 싶어"),
+        .init(input: "엑셀로 정리하려고 했는데 아 아니다 그게 아니라 대시보드로 보여주고 싶어",
+              output: "대시보드로 보여주고 싶어"),
         // 7. 주제 전환 정정과 용어 복원이 겹치는 경우
-        ("배포 자동화를 먼저 하려고 했거든 아 아니다 그게 아니라 테스트 커버리지부터 올리는 게 급해",
-         "test coverage부터 올리는 게 급해"),
+        .init(input: "배포 자동화를 먼저 하려고 했거든 아 아니다 그게 아니라 테스트 커버리지부터 올리는 게 급해",
+              output: "test coverage부터 올리는 게 급해"),
         // 8. 음절을 더듬어 반복한 경우
-        ("그 다 다이얼 다 다이어그램으로 그려줘 그려줘",
-         "다이어그램으로 그려줘"),
+        .init(input: "그 다 다이얼 다 다이어그램으로 그려줘 그려줘",
+              output: "다이어그램으로 그려줘"),
     ]
 
     /// 시스템 메시지는 받은 프롬프트를 그대로 쓴다. 매 호출 바이트 단위로 같아야
@@ -71,9 +71,8 @@ enum RefinementPrompt {
     /// few-shot 예시는 기본 규칙(정정 삭제, 군말 제거, 용어 복원)을 시연한다. 성격이
     /// 다른 프롬프트(예: 번역)를 쓰면 예시가 지시보다 세게 작용해 지시가 무시되므로
     /// 호출자가 예시를 뺄 수 있어야 한다.
-    static func messages(for raw: String, systemPrompt: String, includeExamples: Bool) -> [ChatMessage] {
-        prefix(systemPrompt: systemPrompt, includeExamples: includeExamples)
-            + [ChatMessage(role: "user", content: raw)]
+    static func messages(for raw: String, prompt: PromptSpec) -> [ChatMessage] {
+        prefix(prompt) + [ChatMessage(role: "user", content: raw)]
     }
 
     /// 오디오를 한 요청으로 다듬을 때 오디오 파트 뒤에 붙이는 지시. 시스템 프롬프트와 예시는
@@ -83,10 +82,8 @@ enum RefinementPrompt {
     /// 텍스트 경로와 같은 시스템 프롬프트·예시 뒤에, 원문 대신 녹음 오디오를 붙인다. 프리픽스가
     /// 바이트 단위로 같아 서버의 프리픽스 캐시가 텍스트 경로와 공유된다. 전사 단계가 따로
     /// 없으므로 실패하면 넣을 원본이 없다 — 그 대신 요청이 한 번이다.
-    static func audioMessages(
-        wav: Data, systemPrompt: String, includeExamples: Bool
-    ) -> [MultipartChatMessage] {
-        prefix(systemPrompt: systemPrompt, includeExamples: includeExamples)
+    static func audioMessages(wav: Data, prompt: PromptSpec) -> [MultipartChatMessage] {
+        prefix(prompt)
             .map { MultipartChatMessage(role: $0.role, content: .text($0.content)) }
             + [MultipartChatMessage(role: "user", content: .parts([
                 .inputAudio(base64: wav.base64EncodedString(), format: "wav"),
@@ -94,13 +91,11 @@ enum RefinementPrompt {
             ]))]
     }
 
-    private static func prefix(systemPrompt: String, includeExamples: Bool) -> [ChatMessage] {
-        var messages = [ChatMessage(role: "system", content: systemPrompt)]
-        if includeExamples {
-            for (input, output) in examples {
-                messages.append(ChatMessage(role: "user", content: input))
-                messages.append(ChatMessage(role: "assistant", content: output))
-            }
+    private static func prefix(_ prompt: PromptSpec) -> [ChatMessage] {
+        var messages = [ChatMessage(role: "system", content: prompt.system)]
+        for example in prompt.examples {
+            messages.append(ChatMessage(role: "user", content: example.input))
+            messages.append(ChatMessage(role: "assistant", content: example.output))
         }
         return messages
     }

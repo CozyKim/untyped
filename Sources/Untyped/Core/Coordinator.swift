@@ -36,7 +36,10 @@ final class Coordinator {
     /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)는 싱크가 같아 어느 싱크가
     /// 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
     private var captureBackend: TranscriptionBackend = .apple
-    private var capturePolicy = RecordingPolicy(route: .frontmost, commandsEnabled: true, rules: .init())
+    /// 이번 녹음을 시작할 때의 프롬프트·명령 규칙과 그것으로 정한 처리 방식. 녹음 중 저장한 프롬프트와
+    /// 규칙은 다음 녹음부터 적용된다. 서버·모델·제한 시간·Return은 여기 없고 녹음을 마친 뒤 config에서 읽는다.
+    private var captureSettings: ModeSettings
+    private var captureMode: RecordingMode
     private var commandInput: VoiceCommandInput?
     private var commandOrigin: NSRunningApplication?
     private var commandOriginHasFocus: (() -> Bool)?
@@ -60,6 +63,9 @@ final class Coordinator {
 
     init(config: AppConfig) {
         self.config = config
+        let settings = ModeSettings(config)
+        self.captureSettings = settings
+        self.captureMode = ModeResolver.resolve(route: .frontmost, settings: settings)
         let client = Self.makeClient(config)
         self.refiner = client
         self.audioRefiner = client
@@ -123,8 +129,6 @@ final class Coordinator {
     private static func makeClient(_ config: AppConfig) -> OpenAICompatibleRefiner {
         OpenAICompatibleRefiner(
             baseURL: config.baseURL, model: config.model, apiKey: config.apiKeyOrNil,
-            systemPrompt: config.systemPrompt ?? RefinementPrompt.defaultSystemPrompt,
-            includeExamples: config.includeExamples,
             maxTokens: config.maxTokens
         )
     }
@@ -149,10 +153,11 @@ final class Coordinator {
     /// 다듬기 응답만 늦춘다.
     private func restartKeepAlive() {
         let refiner = refiner
+        let prompt = config.dictationPrompt
         keepAlive.start(
             every: config.keepAlivePeriod,
             isBusy: { [weak self] in self?.state != .idle },
-            touch: { try await refiner.keepAlive() }
+            touch: { try await refiner.keepAlive(prompt: prompt) }
         )
     }
 
@@ -182,7 +187,8 @@ final class Coordinator {
         state = next
         switch effect {
         case .startCapture:
-            configureCaptureIntent(route, commandsEnabled: config.voiceCommandsEnabled, rules: config.voiceCommandRules.normalized)
+            captureSettings = ModeSettings(config)
+            configureCaptureIntent(route)
             overlay.show(status: .listening)
             // 키를 누르는 순간 다듬기 서버를 깨운다. 말하는 동안 모델 로드와 프리픽스
             // 캐시가 끝나 있어야 전사 직후 바로 다듬을 수 있다. 결과는 기다리지 않는다.
@@ -196,12 +202,13 @@ final class Coordinator {
             warmUpSkipped = false
             if config.warmUpEnabled, config.transcriptionBackend.refinesText {
                 let refiner = refiner
+                let prompt = captureMode.prompt
                 let startedAt = ContinuousClock.now
                 warmUpStartedAt = startedAt
                 Task { [weak self] in
                     let needsWarmUp = await refiner.health.needsWarmUp
                     if needsWarmUp {
-                        await refiner.warmUp()
+                        await refiner.warmUp(prompt: prompt)
                     }
                     // 다음 녹음이 이미 시작됐으면 그쪽 예열이 기준이므로 덮어쓰지 않는다.
                     guard let self, self.warmUpStartedAt == startedAt else { return }
@@ -212,8 +219,7 @@ final class Coordinator {
             captureSession += 1
             captureSetup = Task { await beginCapture() }
         case .changeCaptureIntent:
-            let previous = capturePolicy
-            configureCaptureIntent(route, commandsEnabled: previous.commandsEnabled, rules: previous.rules)
+            configureCaptureIntent(route)
         case .discardCapture:
             let session = captureSession
             let notice = rejectedPromotion ?? "녹음 취소됨"
@@ -239,13 +245,14 @@ final class Coordinator {
         overlay.showNotice(notice)
     }
 
-    private func configureCaptureIntent(_ route: RecordingRoute, commandsEnabled: Bool, rules: VoiceCommandRules) {
-        capturePolicy = RecordingPolicy(route: route, commandsEnabled: commandsEnabled, rules: rules)
+    /// 키를 이어받을 때도 부른다. 그때는 captureSettings를 새로 찍지 않아 처음 녹음의 설정을 유지한다.
+    private func configureCaptureIntent(_ route: RecordingRoute) {
+        captureMode = ModeResolver.resolve(route: route, settings: captureSettings)
         commandInput = nil
         commandOrigin = nil
         commandOriginHasFocus = nil
         commandTarget = nil
-        if capturePolicy.needsRawAudio {
+        if captureMode.needsRawTranscript {
             commandOrigin = NSWorkspace.shared.frontmostApplication
             let originInput = VoiceCommandInput.capture()
             commandOriginHasFocus = originInput?.isCurrent ?? VoiceCommandInput.captureFocus()
@@ -335,118 +342,113 @@ final class Coordinator {
         let refiner = refiner
         let baseURL = config.baseURL
         let base: Duration = .seconds(config.refineTimeoutSeconds)
-        // 2단계(Apple)는 원문이 있어 다듬기가 실패해도 원본을 넣는다. 1단계(LLM 오디오)는 원문이
-        // 없어 실패하면 아무것도 넣지 않는다 — 그 경우는 refineAudioOrGiveUp()이 알림·로그까지 마친다.
-        let raw: String?
         let timeout: Duration
-        let outcome: RefineOutcome
-        // 로그에 남길 단계별 소요 시간. 어느 단계가 느렸는지 로그만 보고 가릴 수 있어야 한다.
-        let timing: DictationTiming
+        let execution: ModeExecution
         if let transcriber {
-            let transcriptionStartedAt = ContinuousClock.now
+            let startedAt = ContinuousClock.now
             let text = (try? await transcriber.finish()) ?? ""
-            let transcription = ContinuousClock.now - transcriptionStartedAt
+            let transcription = ContinuousClock.now - startedAt
             // 빈 문자열이면 아무 동작도 하지 않는다. 빈 붙여넣기를 막는다.
             guard !text.isEmpty else { reset(); return }
-            raw = text
             timeout = refineTimeout(for: recorded, base: base)
-            if let command = capturePolicy.command(for: text) {
-                await finishVoiceCommand(
-                    command, raw: text, destination: destination, recorded: recorded,
-                    timeout: timeout, timing: .appleOnly(transcription: transcription)
-                )
-                return
-            }
-            if captureBackend.refinesText {
-                let refinementStartedAt = ContinuousClock.now
-                outcome = await refineOrFallback(text, using: refiner, timeout: timeout)
-                timing = .apple(transcription: transcription, refinement: .now - refinementStartedAt)
-            } else {
-                outcome = .transcribed(text)
-                timing = .appleOnly(transcription: transcription)
-            }
+            execution = await ModeExecutor(
+                mode: captureMode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+            ).run(transcript: text, transcription: transcription, refinesText: captureBackend.refinesText)
         } else if let recorder {
             let wav = await recorder.finish()
             guard !wav.isEmpty else { reset(); return }
             timeout = audioRefineTimeout(for: recorded, base: base)
-            guard let (text, request) = await refineAudioOrGiveUp(
-                wav, timeout: timeout, recorded: recorded, refiner: refiner, baseURL: baseURL
-            ) else { return }
-            if capturePolicy.needsRawAudio {
-                raw = text
-                if let command = capturePolicy.command(for: text) {
-                    await finishVoiceCommand(
-                        command, raw: text, destination: destination, recorded: recorded,
-                        timeout: timeout, timing: .llmAudio(request: request)
-                    )
-                    return
-                }
-                let startedAt = ContinuousClock.now
-                outcome = await refineOrFallback(text, using: refiner, timeout: timeout)
-                timing = .llmAudio(request: request + (.now - startedAt))
-            } else {
-                raw = nil
-                outcome = .refined(text)
-                timing = .llmAudio(request: request)
-            }
+            execution = await ModeExecutor(
+                mode: captureMode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+            ).run(wav: wav)
         } else {
             reset()
             return
         }
-        // 예열 상태는 다듬기가 끝난 직후에 읽는다. 로그는 삽입 뒤에 쓰는데 그때는 다음 녹음이
+        // 예열 상태는 모드 실행이 끝난 직후에 읽는다. 로그는 삽입 뒤에 쓰는데 그때는 다음 녹음이
         // 시작돼 예열 시각이 덮여 있을 수 있다.
         let warmUp = warmUpState(now: .now)
         let loggedAt = Date()
-        let pressReturn = capturePolicy.permitsAutomaticReturn && config.pressesReturn(for: destination, outcome: outcome)
-        var insertFailure: String?
-        var insertionDiagnostic = ""
-        let insertionTarget = destination == .targetApp ? targetAppName : "현재 앱"
+
+        switch execution.result {
+        case .command(let command, let raw):
+            await finishVoiceCommand(
+                command, raw: raw, destination: destination, recorded: recorded,
+                timeout: timeout, timing: execution.timing
+            )
+        case .failed(let reason):
+            reset()
+            overlay.showNotice("\(reason.label) — 삽입 안 함")
+            if config.logEnabled, let url = DictationLog.fileURL {
+                let cause = await fallbackCause(
+                    for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
+                )
+                let entry = DictationLog.failureEntry(
+                    label: reason.label, recorded: recorded, at: loggedAt, cause: cause, timing: execution.timing
+                )
+                appendLog(entry, to: url)
+            }
+        case .insert(let outcome, let raw):
+            let pressReturn = captureMode.permitsAutomaticReturn
+                && config.pressesReturn(for: destination, outcome: outcome)
+            let insertionTarget = destination == .targetApp ? targetAppName : "현재 앱"
+            let delivery = await deliver(outcome.text, to: destination, pressReturn: pressReturn)
+            reset()
+            // 삽입 자체가 안 됐으면 그 사실이 폴백 이유보다 먼저다.
+            if let failure = delivery.failure {
+                overlay.showNotice(failure)
+            } else if case .fallback(_, let reason) = outcome {
+                overlay.showNotice("\(reason.label) — 원본 삽입")
+            }
+            if config.logEnabled, let url = DictationLog.fileURL {
+                var cause: String?
+                if case .fallback(_, let reason) = outcome {
+                    cause = await fallbackCause(
+                        for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
+                    )
+                }
+                let entry = DictationLog.entry(
+                    raw: raw, outcome: outcome, recorded: recorded, at: loggedAt, cause: cause,
+                    timing: execution.timing, insertion: "\(insertionTarget) · \(delivery.diagnostic)"
+                )
+                appendLog(entry, to: url)
+            }
+        }
+    }
+
+    /// 결과를 입력창에 넣는다. failure는 사용자에게 알릴 문구로 넣었으면 nil이고, diagnostic은 로그용이다.
+    private func deliver(
+        _ text: String, to destination: InsertDestination, pressReturn: Bool
+    ) async -> (failure: String?, diagnostic: String) {
+        var failure: String?
+        var diagnostic = ""
         switch destination {
         case .frontmost:
             let result = await TextInserter.insert(
-                outcome.text, pressReturn: pressReturn, onDiagnostic: { insertionDiagnostic = $0 }
+                text, pressReturn: pressReturn, onDiagnostic: { diagnostic = $0 }
             )
             if result != .posted {
-                insertFailure = "전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
+                failure = "전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
             }
         case .targetApp:
             // 녹음 중에 설정이 바뀌어 대상 앱이 비었으면 실행 중이 아닌 것과 같이 다룬다.
             let result: TargetApp.SendResult
             if let bundleID = config.targetAppBundleID {
                 result = await TargetApp.send(
-                    outcome.text, toAppWithBundleID: bundleID, pressReturn: pressReturn,
-                    onDiagnostic: { insertionDiagnostic = $0 }
+                    text, toAppWithBundleID: bundleID, pressReturn: pressReturn,
+                    onDiagnostic: { diagnostic = $0 }
                 )
             } else {
                 result = .notRunning
-                insertionDiagnostic = "게시 전 중단 · 대상 앱이 설정되지 않음"
+                diagnostic = "게시 전 중단 · 대상 앱이 설정되지 않음"
             }
             if result == .failed {
-                insertFailure = "\(targetAppName) 전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
+                failure = "\(targetAppName) 전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
             } else if result != .posted {
-                insertFailure = "\(targetAppName) 앱에 넣을 수 없음 — 삽입 안 함"
+                failure = "\(targetAppName) 앱에 넣을 수 없음 — 삽입 안 함"
             }
         }
-        reset()
-        // 삽입 자체가 안 됐으면 그 사실이 폴백 이유보다 먼저다.
-        if let insertFailure {
-            overlay.showNotice(insertFailure)
-        } else if case .fallback(_, let reason) = outcome {
-            overlay.showNotice("\(reason.label) — 원본 삽입")
-        }
-        if config.logEnabled, let url = DictationLog.fileURL {
-            var cause: String?
-            if case .fallback(_, let reason) = outcome {
-                cause = await fallbackCause(
-                    for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
-                )
-            }
-            let entry = DictationLog.entry(
-                raw: raw, outcome: outcome, recorded: recorded, at: loggedAt, cause: cause, timing: timing,
-                insertion: "\(insertionTarget) · \(insertionDiagnostic)"
-            )
-            appendLog(entry, to: url)
-        }
+        return (failure, diagnostic)
     }
 
     /// 명령에는 일반 받아쓰기의 삽입/자동 Return 경로를 사용하지 않는다.
@@ -524,43 +526,6 @@ final class Coordinator {
                 )
             }
             appendLog(entry, to: url)
-        }
-    }
-
-    /// 오디오를 한 요청으로 다듬는다. 결과와 함께 요청에 걸린 시간을 돌려준다. 실패하면 넣을 원본이
-    /// 없다 — Apple 전사로 몰래 대체하지 않는다(사용자가 그 경로를 끈 것이므로). 상태를 되돌리고
-    /// 실패를 알리고 로그에 원인과 소요 시간을 남긴 뒤 nil을 돌려준다.
-    private func refineAudioOrGiveUp(
-        _ wav: Data, timeout: Duration, recorded: Duration,
-        refiner: any TextRefiner, baseURL: URL
-    ) async -> (text: String, took: Duration)? {
-        let audioRefiner = audioRefiner
-        let startedAt = ContinuousClock.now
-        let commandsEnabled = capturePolicy.needsRawAudio
-        let result = await requestLLMText(timeout: timeout, {
-            if commandsEnabled { return try await audioRefiner.transcribe(wav: wav) }
-            return try await audioRefiner.refine(wav: wav)
-        })
-        let took = ContinuousClock.now - startedAt
-        switch result {
-        case .text(let text):
-            return (text, took)
-        case .failed(let reason):
-            let warmUp = warmUpState(now: .now)
-            let loggedAt = Date()
-            reset()
-            overlay.showNotice("\(reason.label) — 삽입 안 함")
-            if config.logEnabled, let url = DictationLog.fileURL {
-                let cause = await fallbackCause(
-                    for: reason, timeout: timeout, warmUp: warmUp, refiner: refiner, baseURL: baseURL
-                )
-                let entry = DictationLog.failureEntry(
-                    label: reason.label, recorded: recorded, at: loggedAt, cause: cause,
-                    timing: .llmAudio(request: took)
-                )
-                appendLog(entry, to: url)
-            }
-            return nil
         }
     }
 

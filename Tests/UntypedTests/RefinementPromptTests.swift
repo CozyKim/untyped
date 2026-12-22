@@ -3,7 +3,7 @@ import Testing
 
 @Test func systemPromptCarriesFourRulesAndGlossary() {
     let messages = RefinementPrompt.messages(
-        for: "테스트", systemPrompt: RefinementPrompt.defaultSystemPrompt, includeExamples: true
+        for: "테스트", prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: RefinementPrompt.examples)
     )
     let system = messages.first
     #expect(system?.role == "system")
@@ -47,7 +47,7 @@ import Testing
 
 @Test func eightFewShotPairsPrecedeTheInput() {
     let messages = RefinementPrompt.messages(
-        for: "원문", systemPrompt: RefinementPrompt.defaultSystemPrompt, includeExamples: true
+        for: "원문", prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: RefinementPrompt.examples)
     )
     // system 1 + (user, assistant) * 8 + user 1 = 18
     #expect(messages.count == 18)
@@ -83,15 +83,15 @@ import Testing
     // 서버의 프리픽스 캐시가 적중하려면 시스템 메시지가 호출마다 바이트 단위로 같아야 한다.
     // 텍스트만 보내는 요청에서는 사용자 메시지가 프리픽스 뒤에 붙어 캐시가 요청을
     // 정확히 구분하므로, 캐시를 깨는 난수를 붙일 이유가 없다 — 붙이면 매 요청이 느려질 뿐이다.
-    let first = RefinementPrompt.messages(for: "a", systemPrompt: "규칙", includeExamples: false)
-    let second = RefinementPrompt.messages(for: "b", systemPrompt: "규칙", includeExamples: false)
+    let first = RefinementPrompt.messages(for: "a", prompt: PromptSpec(system: "규칙", examples: []))
+    let second = RefinementPrompt.messages(for: "b", prompt: PromptSpec(system: "규칙", examples: []))
     #expect(first.first?.content == "규칙")
     #expect(second.first?.content == "규칙")
 }
 
 @Test func customSystemPromptReplacesTheDefault() {
     let messages = RefinementPrompt.messages(
-        for: "원문", systemPrompt: "받아쓰기 원문을 영어로 번역한다.", includeExamples: true
+        for: "원문", prompt: PromptSpec(system: "받아쓰기 원문을 영어로 번역한다.", examples: RefinementPrompt.examples)
     )
     #expect(messages.first?.role == "system")
     #expect(messages.first?.content == "받아쓰기 원문을 영어로 번역한다.")
@@ -101,7 +101,7 @@ import Testing
 
 @Test func examplesCanBeOmitted() {
     let messages = RefinementPrompt.messages(
-        for: "원문", systemPrompt: RefinementPrompt.defaultSystemPrompt, includeExamples: false
+        for: "원문", prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: [])
     )
     #expect(messages.count == 2)
     #expect(messages[0].role == "system")
@@ -118,7 +118,7 @@ import Testing
 @Test func examplesAreExposedInTheOrderTheyAreSent() {
     // 설정 창이 읽기 전용으로 보여주는 목록은 실제로 보내는 예시와 같아야 한다.
     let messages = RefinementPrompt.messages(
-        for: "원문", systemPrompt: RefinementPrompt.defaultSystemPrompt, includeExamples: true
+        for: "원문", prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: RefinementPrompt.examples)
     )
     #expect(RefinementPrompt.examples.count == 8)
     for (index, example) in RefinementPrompt.examples.enumerated() {
