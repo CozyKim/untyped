@@ -1,6 +1,6 @@
 #!/bin/zsh
 # 앱의 프롬프트를 설정된 서버로 돌려 결과표를 출력한다. 합격 기준은 없고 사람이 읽고 판단한다.
-# 사용법: ./Scripts/evaluate-prompts.sh [dictation|translate]   다른 모델: MODEL=<이름> ./Scripts/evaluate-prompts.sh
+# 사용법: ./Scripts/evaluate-prompts.sh [dictation|translate|tone]   다른 모델: MODEL=<이름> ./Scripts/evaluate-prompts.sh
 set -euo pipefail
 setopt extended_glob
 ROOT="${0:A:h}/.."

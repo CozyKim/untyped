@@ -1,10 +1,12 @@
 import Foundation
 
-/// config.json에서 필요한 값만 읽는다. 키는 출력하지 않는다.
+/// config.json에서 필요한 값만 읽는다. 키와 직접 고친 프롬프트는 출력하지 않는다.
 struct ServerSettings: Decodable {
     let base_url: URL
     let model: String
     let api_key: String
+    let system_prompt: String?
+    let include_examples: Bool?
 }
 
 struct Suite {
@@ -13,6 +15,16 @@ struct Suite {
     let cases: [String]
     var isTranslation = false
 }
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+let settingsURL = URL.applicationSupportDirectory.appending(path: "Untyped/config.json")
+guard let data = try? Data(contentsOf: settingsURL),
+      let settings = try? JSONDecoder().decode(ServerSettings.self, from: data)
+else { fail("설정 파일을 읽을 수 없음: \(settingsURL.path)") }
 
 let translationCases = [
     "어 내일 아침에 회의실을 아니 오늘 저녁에 회의실을 잡아줘",
@@ -45,6 +57,46 @@ let dictationCases = [
     "음 그 그 문서는 어 위키에 위키에 올려뒀어요",
 ]
 
+/// 반말, 목록, 짧은 대답을 섞는다. 문장이 아닌 말의 내용이 남는지도 함께 본다.
+let toneCases = [
+    "내일 회의실 좀 잡아줘",
+    "어 오늘 저녁에 보고서 보낼게 아니 내일 아침에 보낼게",
+    "이거 언제까지 하면 돼",
+    "김민수 대리가 자료 보냈다고 했어",
+    "서버가 죽어서 재시작했어 지금은 괜찮아",
+    "피알 리뷰 부탁해 어프루브되면 내가 머지할게",
+    "확인했어요 감사합니다",
+    "3시 30분에 2층에서 보자",
+    "회비는 2만 5천원이고 7월 8일까지 입금해줘",
+    "그건 내 잘못이 아니라 서버 타임아웃 때문이었어",
+    "장보기 우유 계란 식빵",
+    "회의록 공유 일정 확인 발표 준비",
+    "네",
+    "오늘 회의 끝나고 잠깐 얘기할 수 있을까",
+    "할 일 첫째 견적 보내기 둘째 계약서 검토",
+    "버스가 10시 45분에 출발한대",
+    "제가 지난주에 말씀드린 일정은 금요일까지 어려울 것 같아요 다음 주 수요일까지 드려도 될까요",
+]
+
+/// 기본 프롬프트와, 직접 고친 프롬프트가 있으면 그것으로도 돌린다. 말투를 넣는 방법이 서로 다르다.
+let toneSuites = Tone.allCases.flatMap { tone in
+    var suites = [Suite(
+        title: "\(tone.displayName) · 기본 프롬프트",
+        prompt: TonePrompt.spec(for: tone, customSystemPrompt: nil, includeExamples: true),
+        cases: toneCases
+    )]
+    if let custom = settings.system_prompt {
+        suites.append(Suite(
+            title: "\(tone.displayName) · 직접 고친 프롬프트",
+            prompt: TonePrompt.spec(
+                for: tone, customSystemPrompt: custom, includeExamples: settings.include_examples ?? true
+            ),
+            cases: toneCases
+        ))
+    }
+    return suites
+}
+
 let suites: [String: [Suite]] = [
     "dictation": [Suite(
         title: "받아쓰기",
@@ -54,23 +106,15 @@ let suites: [String: [Suite]] = [
     "translate": TranslationTarget.allCases.map {
         Suite(title: "번역 → \($0.displayName)", prompt: TranslationPrompt.spec(for: $0), cases: translationCases, isTranslation: true)
     },
+    "tone": toneSuites,
 ]
 
-func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data((message + "\n").utf8))
-    exit(1)
-}
-
-let names = CommandLine.arguments.count > 1 ? Array(CommandLine.arguments.dropFirst()) : ["dictation", "translate"]
+let names = CommandLine.arguments.count > 1 ? Array(CommandLine.arguments.dropFirst()) : ["dictation", "translate", "tone"]
 let selected = names.flatMap { name -> [Suite] in
-    guard let suite = suites[name] else { fail("모르는 묶음: \(name). dictation 또는 translate를 쓴다") }
+    guard let suite = suites[name] else { fail("모르는 묶음: \(name). dictation, translate, tone 중에서 쓴다") }
     return suite
 }
 
-let settingsURL = URL.applicationSupportDirectory.appending(path: "Untyped/config.json")
-guard let data = try? Data(contentsOf: settingsURL),
-      let settings = try? JSONDecoder().decode(ServerSettings.self, from: data)
-else { fail("설정 파일을 읽을 수 없음: \(settingsURL.path)") }
 let model = ProcessInfo.processInfo.environment["MODEL"] ?? settings.model
 let client = OpenAICompatibleRefiner(
     baseURL: settings.base_url, model: model, apiKey: settings.api_key.isEmpty ? nil : settings.api_key, maxTokens: 900
