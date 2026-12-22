@@ -179,6 +179,28 @@ struct ModeExecutorTests {
         #expect(execution.result == .failed(.notTranslated, raw: "원문"))
     }
 
+    /// 영어 단어가 많이 섞이면 한글이 절반이 안 돼도 원문이 그대로 돌아온 것이다.
+    @Test(arguments: [
+        ("GitHub Actions workflow에서 deployment pipeline 확인해줘", "GitHub Actions workflow에서 deployment pipeline 확인해줘"),
+        ("PR review 끝나면 main branch에 merge 해줘", "PR review 끝나면 main branch에 merge 해줘."),
+        ("내일 봐요", "내일 봐요\nSee you tomorrow."),
+    ])
+    func echoMixedWithEnglishIsNotInserted(source: String, reply: String) async {
+        let llm = FakeLLM(refine: .success(reply))
+        let execution = await executor(llm, route: .translate)
+            .run(transcript: source, transcription: .seconds(1), refinesText: true)
+        #expect(execution.result == .failed(.notTranslated, raw: source))
+    }
+
+    @Test func aKoreanNameLeftInTheTranslationIsInserted() async {
+        let llm = FakeLLM(refine: .success("Please ask 김민수 if the file was sent."))
+        let execution = await executor(llm, route: .translate)
+            .run(transcript: "김민수 대리한테 자료 보냈는지 물어봐 주세요", transcription: .seconds(1), refinesText: true)
+        #expect(execution.result == .insert(
+            .refined("Please ask 김민수 if the file was sent."), raw: "김민수 대리한테 자료 보냈는지 물어봐 주세요"
+        ))
+    }
+
     @Test func audioTranslationTranscribesFirst() async {
         let llm = FakeLLM(refine: .success("Hello."))
         let execution = await executor(llm, route: .translate).run(wav: wav)

@@ -74,14 +74,17 @@ enum TranslationPrompt {
          "会议4点15分在5楼开。"),
     ]
 
-    /// 글자 가운데 한글이 절반을 넘으면 번역되지 않은 것으로 본다. 작은 모델은 원문을 그대로 돌려주기도
-    /// 한다. 이름처럼 일부만 남은 한글은 허용하고, 숫자·기호뿐이면 옮길 글자가 없으므로 통과시킨다.
-    static func isUntranslated(_ text: String) -> Bool {
-        let letters = text.unicodeScalars.filter(\.properties.isAlphabetic)
-        let hangul = letters.filter { scalar in
-            hangulRanges.contains { $0.contains(scalar.value) }
-        }
-        return hangul.count * 2 > letters.count
+    /// 작은 모델은 원문을 그대로 돌려주기도 한다. 결과의 글자 가운데 한글이 절반을 넘거나, 원문에 있던 한글의
+    /// 절반 넘게 남아 있으면 번역되지 않은 것으로 본다. 앞의 조건만으로는 "PR review 끝나면 merge 해줘"처럼
+    /// 영어가 많이 섞인 원문을 놓친다. 이름처럼 일부만 남은 한글과, 글자 없이 숫자·기호뿐인 결과는 허용한다.
+    static func isUntranslated(_ text: String, source: String) -> Bool {
+        let letters = text.unicodeScalars.count(where: \.properties.isAlphabetic)
+        let hangul = hangulCount(text)
+        return hangul * 2 > letters || hangul * 2 > hangulCount(source)
+    }
+
+    private static func hangulCount(_ text: String) -> Int {
+        text.unicodeScalars.count { scalar in hangulRanges.contains { $0.contains(scalar.value) } }
     }
 
     /// 완성형 글자, 자모, 호환용 자모.

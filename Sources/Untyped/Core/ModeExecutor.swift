@@ -82,7 +82,7 @@ struct ModeExecutor: Sendable {
             case .failed(let reason):
                 return .failed(reason, raw: transcript)
             case .text(let text):
-                guard !TranslationPrompt.isUntranslated(text) else { return .failed(.notTranslated, raw: transcript) }
+                guard !TranslationPrompt.isUntranslated(text, source: transcript) else { return .failed(.notTranslated, raw: transcript) }
                 return .insert(.refined(text), raw: transcript)
             }
         }
