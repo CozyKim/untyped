@@ -21,7 +21,7 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
 
     private struct Response: Decodable {
         struct Choice: Decodable {
-            struct Message: Decodable { let content: String }
+            struct Message: Decodable { let content: String? }
             let message: Message
             let finish_reason: String?
         }
@@ -139,7 +139,7 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
         if choice.finish_reason == "length" {
             throw RefinerError.truncated
         }
-        return choice.message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (choice.message.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

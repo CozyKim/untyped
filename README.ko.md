@@ -31,7 +31,7 @@ Untyped가 넣는다:
                                                         │ 원본 전사
                                                         ▼
                                        로컬 LLM  /v1/chat/completions
-                                       (규칙 4개 + 용어 사전 + few-shot 8쌍)
+                                       (규칙 4개 + 용어 사전 + few-shot 10쌍)
                                                         │ 다듬은 문장   (시간 초과·오류 → 원본)
                                                         ▼
                                         클립보드 ──▶ ⌘V 합성 ──▶ 새 텍스트 유지
@@ -141,7 +141,7 @@ LLM 오디오 방식에서는 음성 명령을 켜면 먼저 원문을 전사하
 | 모델 유지 (Keep Alive) | `keep_alive_enabled` | `false` | 모델을 고정할 수 없는 서버용: 1토큰 예열 요청을 주기적으로 보내 모델의 유휴 TTL이 계속 새로 시작하게 함 — [Keep Alive](#keep-alive) 참고 |
 | 유지 요청 간격 | `keep_alive_interval_minutes` | `5` | `1`, `2`, `5`, `10`, `15`, `30` 중 하나. 그 밖의 값은 `5`로 읽음. 서버의 유휴 언로드 시간보다 짧아야 함 |
 | 시스템 프롬프트 | `system_prompt` | *(없음 = 내장 기본값)* | 기본값과 다를 때만 파일에 씀 |
-| 기본 예시 포함 | `include_examples` | `true` | few-shot 8쌍. 번역처럼 성격이 다른 프롬프트를 쓸 땐 끔 |
+| 기본 예시 포함 | `include_examples` | `true` | few-shot 10쌍. 번역처럼 성격이 다른 프롬프트를 쓸 땐 끔 |
 | 단축키 | `hotkey` | `right_option` | 좌/우 × `option`, `command`, `control`, `shift` 중 하나 |
 | 토글 녹음 | `toggle_enabled` | `true` | 끄면 누르는 동안만 녹음 |
 | 기본 단축키에서 음성 명령 구분 | `voice_commands_enabled` | `true` | 기본/앱으로 보내기 키에서 명령어를 구분할지 |
@@ -259,7 +259,7 @@ Sources/Untyped/
               PromptSpec.swift         요청마다 넘기는 시스템 프롬프트와 예시
               TranslationPrompt.swift  번역할 언어, 번역 규칙과 예시, 한국어로 돌아온 결과 판정
               TonePrompt.swift         말투별 규칙과 예시
-              RefinementPrompt.swift   규칙 4개 + 용어 사전 + few-shot 8쌍; 마지막 턴이 텍스트 또는 오디오
+              RefinementPrompt.swift   규칙 4개 + 용어 사전 + few-shot 10쌍; 마지막 턴이 텍스트 또는 오디오
               MultipartChatMessage.swift  content가 문자열 또는 `input_audio`/`text` 파트인 채팅 메시지
   Output/     TextInserter.swift       클립보드 쓰기 → ⌘V → 선택적 Return (게시 전 실패만 복원)
               TargetApp.swift          지정 앱 활성화 → TextInserter → 원래 앱 복귀

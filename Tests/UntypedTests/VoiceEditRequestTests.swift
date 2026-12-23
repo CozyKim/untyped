@@ -3,7 +3,8 @@ import Testing
 @testable import Untyped
 
 private final class VoiceEditServer: URLProtocol {
-    nonisolated(unsafe) static var content = ""
+    nonisolated(unsafe) static var content: String? = ""
+    nonisolated(unsafe) static var reasoningContent: String?
     nonisolated(unsafe) static var finishReason = "stop"
     nonisolated(unsafe) static var sentBody = Data()
 
@@ -27,8 +28,11 @@ private final class VoiceEditServer: URLProtocol {
             Self.sentBody = data
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        var message: [String: Any] = ["role": "assistant"]
+        if let content = Self.content { message["content"] = content }
+        if let reasoning = Self.reasoningContent { message["reasoning_content"] = reasoning }
         let body: [String: Any] = ["choices": [[
-            "message": ["content": Self.content], "finish_reason": Self.finishReason,
+            "message": message, "finish_reason": Self.finishReason,
         ]]]
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
@@ -42,6 +46,7 @@ struct VoiceEditRequestTests {
         URLProtocol.registerClass(VoiceEditServer.self)
         VoiceEditServer.finishReason = "stop"
         VoiceEditServer.content = ""
+        VoiceEditServer.reasoningContent = nil
         VoiceEditServer.sentBody = Data()
     }
 
@@ -96,5 +101,17 @@ struct VoiceEditRequestTests {
         let audio = try #require(parts[0]["input_audio"] as? [String: String])
         #expect(audio["data"] == "AQI=")
         #expect(audio["format"] == "wav")
+    }
+
+    @Test func missingContentWithReasoningFallsBackAsEmptyResult() async throws {
+        VoiceEditServer.content = nil
+        VoiceEditServer.reasoningContent = "thinking..."
+        let raw = "."
+        let refined = try await client.refine(raw, prompt: PromptSpec(system: "규칙", examples: []))
+        #expect(refined == "")
+        let outcome = await refineOrFallback(
+            raw, using: client, prompt: PromptSpec(system: "규칙", examples: []), timeout: .seconds(5)
+        )
+        #expect(outcome == .fallback(raw, .emptyResult))
     }
 }

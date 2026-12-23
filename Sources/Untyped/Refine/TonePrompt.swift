@@ -26,10 +26,10 @@ enum TonePrompt {
     /// 붙인다.
     static func spec(for tone: Tone, customSystemPrompt: String?, includeExamples: Bool) -> PromptSpec {
         let system = if let customSystemPrompt {
-            customSystemPrompt + "\n문장 끝은 \(tone.ending)로 맞춘다. 뜻과 내용은 바꾸지 않는다."
+            customSystemPrompt + "\n문장 끝은 \(tone.ending)로 맞춘다. 뜻과 말하는 주체(요청·명령·질문·서술)는 바꾸지 않는다."
         } else {
             RefinementPrompt.systemPrompt(
-                lastRule: "문장부호와 띄어쓰기를 정리하고, 문장 끝을 \(tone.ending)로 맞춘다. 그 외의 내용은 바꾸지 않는다."
+                lastRule: "문장부호와 띄어쓰기를 정리하고, 문장 끝을 \(tone.ending)로 맞춘다. 뜻과 말하는 주체(요청·명령·질문·서술)와 그 외의 내용은 바꾸지 않는다."
             )
         }
         return PromptSpec(system: system, examples: includeExamples ? examples(for: tone) : [])
@@ -47,7 +47,7 @@ enum TonePrompt {
         }
     }
 
-    /// 앞의 여덟은 `RefinementPrompt.examples`와 원문과 순서가 같다. 그쪽을 바꾸면 여기도 함께 바꾼다.
+    /// 앞의 열은 `RefinementPrompt.examples`와 원문과 순서가 같다. 그쪽을 바꾸면 여기도 함께 바꾼다.
     private static let examples: [(input: String, formal: String, casual: String)] = [
         ("어 내일 아침에 자료를 보내드릴게요 아니 오늘 저녁에 자료를 보내드릴게요",
          "오늘 저녁에 자료를 보내드리겠습니다",
@@ -73,6 +73,12 @@ enum TonePrompt {
         ("그 다 다이얼 다 다이어그램으로 그려줘 그려줘",
          "다이어그램으로 그려 주십시오",
          "다이어그램으로 그려 주세요"),
+        ("부서에서 보낸 메일이 왜 안 오지 부서가 아니라 본사",
+         "본사에서 보낸 메일이 왜 오지 않습니까?",
+         "본사에서 보낸 메일이 왜 안 오죠?"),
+        ("자동화로 교체하는 게 아니라 수동 확인도 같이 해야 하는 거 아니야?",
+         "자동화로 교체하는 게 아니라 수동 확인도 같이 해야 하는 것 아닙니까?",
+         "자동화로 교체하는 게 아니라 수동 확인도 같이 해야 하는 거 아니에요?"),
         // "-습니다"로 말한 문장. 없으면 편하게에서 "-겠습니다"와 "부탁드립니다"가 자주 남는다.
         ("자료 검토 부탁드립니다 끝나면 제가 정리하겠습니다",
          "자료 검토 부탁드립니다, 끝나면 제가 정리하겠습니다",
@@ -86,5 +92,9 @@ enum TonePrompt {
         ("다음 주에 찾아가도 돼",
          "다음 주에 찾아뵈어도 되겠습니까?",
          "다음 주에 찾아봬도 될까요?"),
+        // 짧은 명령·요청. 없으면 편하게에서 "진행할게요"처럼 말하는 주체가 바뀐다.
+        ("일단 먼저 진행해",
+         "일단 먼저 진행해 주십시오",
+         "일단 먼저 진행해 주세요"),
     ]
 }
