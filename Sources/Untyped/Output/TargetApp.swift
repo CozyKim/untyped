@@ -46,7 +46,8 @@ enum TargetApp {
     @MainActor
     static func send(
         _ text: String, toAppWithBundleID bundleID: String, pressReturn: Bool,
-        onDiagnostic: (String) -> Void = { _ in }
+        onDiagnostic: (String) -> Void = { _ in },
+        onEnvironment: (String) -> Void = { _ in }
     ) async -> SendResult {
         guard let target = runningApplication(bundleID: bundleID) else {
             onDiagnostic("게시 전 중단 · 대상 앱이 실행 중이 아님")
@@ -68,7 +69,7 @@ enum TargetApp {
                 return await waitUntilKeyboardFocus(target)
             },
             hasFocus: { keyboardFocusState(pid: target.processIdentifier) },
-            onDiagnostic: onDiagnostic
+            onDiagnostic: onDiagnostic, onEnvironment: onEnvironment
         )
         // Return도 대상 앱이 처리할 여유를 둔 뒤 원래 앱으로 돌아간다.
         if result == .posted, pressReturn {
@@ -120,15 +121,23 @@ enum TargetApp {
 
     /// nil은 AX 조회 실패다. false(실제 포커스 불일치)와 구분해 재확인할 수 있게 한다.
     static func keyboardFocusState(pid: pid_t) -> Bool? {
+        readFocus(of: KeyboardRecipient(pid: pid, isPanel: false)).state
+    }
+
+    /// 판정에 필요한 값만 순서대로 읽는다. 앞 앱이 다르면 AX를 묻지 않고, 앱별 AXFocused는 시스템 조회가
+    /// 실패했을 때만 읽는다.
+    static func readFocus(of target: KeyboardRecipient) -> FocusReading {
         let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        guard frontmostPID == pid else { return false }
-        let systemPID = focusedApplicationPID()
-        // 다른 앱이라는 명시적인 증거는 폴백으로 무시하지 않는다.
-        if let systemPID { return systemPID == pid }
-        guard let focused = applicationElementIsFocused(pid: pid) else { return nil }
-        return keyboardFocusMatches(
-            frontmostPID: frontmostPID, targetPID: pid, focusedApplicationPID: nil,
-            elementIsFocused: focused
+        var keyboardApp = FocusReading.KeyboardApp.notRead
+        var elementIsFocused: Bool?
+        if target.isPanel {
+            keyboardApp = focusedApplication()
+        } else if frontmostPID == target.pid {
+            keyboardApp = focusedApplication()
+            if case .failed = keyboardApp { elementIsFocused = applicationElementIsFocused(pid: target.pid) }
+        }
+        return FocusReading(
+            target: target, frontmostPID: frontmostPID, keyboardApp: keyboardApp, elementIsFocused: elementIsFocused
         )
     }
 
@@ -155,18 +164,19 @@ enum TargetApp {
         return elementIsFocused == true
     }
 
-    /// 접근성 시스템이 보고하는, 지금 키보드 포커스를 가진 앱의 pid. 손쉬운 사용 권한이 없거나
-    /// 포커스를 가진 앱이 없으면 nil — 권한이 없으면 ⌘V도 보낼 수 없으므로 여기서 막히는 것이 맞다.
-    static func focusedApplicationPID() -> pid_t? {
+    /// 접근성 시스템이 보고하는, 지금 키보드 포커스를 가진 앱. 손쉬운 사용 권한이 없거나 포커스를 가진
+    /// 앱이 없으면 failed — 권한이 없으면 ⌘V도 보낼 수 없으므로 여기서 막히는 것이 맞다.
+    static func focusedApplication() -> FocusReading.KeyboardApp {
         var value: CFTypeRef?
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.1)
         let result = AXUIElementCopyAttributeValue(
             system, kAXFocusedApplicationAttribute as CFString, &value
         )
-        guard result == .success, let value else { return nil }
+        guard result == .success, let value else { return .failed(result.rawValue) }
         var pid: pid_t = 0
-        guard AXUIElementGetPid(value as! AXUIElement, &pid) == .success else { return nil }
-        return pid
+        let pidResult = AXUIElementGetPid(value as! AXUIElement, &pid)
+        guard pidResult == .success else { return .failed(pidResult.rawValue) }
+        return .app(pid)
     }
 }

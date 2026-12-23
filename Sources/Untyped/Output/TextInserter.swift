@@ -31,33 +31,50 @@ enum TextInserter {
     @discardableResult
     static func insert(
         _ text: String, pressReturn: Bool = false,
+        /// 녹음을 시작할 때 키보드를 쥔 앱. 떠 있는 패널에는 이것과 같을 때만 넣는다.
+        startedWith: KeyboardRecipient? = nil,
         prepare: () async -> Bool = { true },
         hasFocus: (() -> Bool?)? = nil,
-        onDiagnostic: (String) -> Void = { _ in }
+        onDiagnostic: (String) -> Void = { _ in },
+        /// 결과가 정해질 때 한 번, 판정에 쓴 포커스 값을 로그 한 줄로 준다. 권한이 없으면 부르지 않는다.
+        onEnvironment: (String) -> Void = { _ in }
     ) async -> Result {
         guard hasAccessibilityPermission else {
             onDiagnostic("게시 전 중단 · 접근성 권한 없음")
             return .notReady
         }
-        var recipient: pid_t?
+        var recipient: KeyboardRecipient?
+        var frontmost: NSRunningApplication?
         var focused: AXUIElement?
         var focusFailure: String?
+        var focusedKind: String?
+        // 마지막 판정에 쓴 값. 키보드 포커스를 묻기 전에 거부했으면 nil이고, 그때는 기록할 때 읽는다.
+        var reading: FocusReading?
+        var keyboard: KeyboardCondition?
         return await insert(
             text, into: .general,
             prepare: {
                 guard await prepare() else { return false }
-                recipient = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                focused = focusedElement()
-                return recipient != nil
+                frontmost = NSWorkspace.shared.frontmostApplication
+                guard let current = KeyboardRecipient.current() else { return false }
+                guard current.isAllowed(startedWith: startedWith) else {
+                    focusFailure = "녹음을 시작할 때와 다른 패널이 키보드를 쥠"
+                    return false
+                }
+                recipient = current
+                focused = focusedElement(pid: current.pid)
+                focusedKind = focused.flatMap(FocusReading.kind(of:))
+                return true
             },
             hasFocus: {
+                reading = nil
                 guard let recipient else { return false }
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == recipient else {
+                guard NSWorkspace.shared.frontmostApplication == frontmost else {
                     focusFailure = "앞 앱 변경"
                     return false
                 }
                 if let focused {
-                    guard let current = focusedElement() else {
+                    guard let current = focusedElement(pid: recipient.pid) else {
                         focusFailure = "현재 입력 요소 조회 실패"
                         return nil
                     }
@@ -66,7 +83,9 @@ enum TextInserter {
                         return false
                     }
                 }
-                let state = TargetApp.keyboardFocusState(pid: recipient)
+                let current = TargetApp.readFocus(of: recipient)
+                reading = current
+                let state = current.state
                 guard state == true else {
                     focusFailure = state == nil ? "키보드 포커스 조회 실패" : "키보드 포커스 변경"
                     return state
@@ -83,8 +102,17 @@ enum TextInserter {
             },
             onDiagnostic: { message in
                 onDiagnostic(message + (focusFailure.map { " · " + $0 } ?? ""))
+                if let final = reading ?? recipient.map(TargetApp.readFocus(of:)) {
+                    onEnvironment(final.line(targetElement: focusedKind, keyboard: keyboard ?? .current()))
+                } else if let line = FocusReading.currentLine() {
+                    onEnvironment(line)
+                }
             },
-            paste: { postKey(vKeyV, flags: .maskCommand) },
+            paste: {
+                // 보낸 ⌘V가 상태에 섞이기 전에 읽는다.
+                keyboard = .current()
+                return postKey(vKeyV, flags: .maskCommand)
+            },
             submit: pressReturn ? { postKey(vKeyReturn) } : nil
         )
     }
@@ -257,8 +285,7 @@ enum TextInserter {
     }
 
     /// 입력값의 수신 검증과 별개로, 처음 선택한 입력창에 보내는지는 확인한다.
-    private static func focusedElement() -> AXUIElement? {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+    private static func focusedElement(pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
         var element: CFTypeRef?
