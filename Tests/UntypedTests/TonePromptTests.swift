@@ -16,10 +16,17 @@ struct TonePromptTests {
     @Test(arguments: [(Tone.formal, "회의실을 3층으로 잡아 주십시오"), (.casual, "회의실을 3층으로 잡아 주세요")])
     func examplesReuseTheDictationInputsAndKeepLists(tone: Tone, output: String) {
         let examples = TonePrompt.spec(for: tone, customSystemPrompt: nil, includeExamples: true).examples
-        #expect(examples.count == 10)
+        #expect(examples.count == 11)
         #expect(examples.prefix(8).map(\.input) == RefinementPrompt.examples.map(\.input))
         #expect(examples.contains(.init(input: "그 뭐지 그 회의실을 음 3층으로 잡아줘", output: output)))
         #expect(examples.contains(.init(input: "견적서 계약서 세금계산서", output: "견적서, 계약서, 세금계산서")))
+    }
+
+    /// 반말을 높이는 예시만 있으면 편하게에서 "-겠습니다"와 "부탁드립니다"가 그대로 남는다.
+    @Test(arguments: [(Tone.formal, "자료 검토 부탁드립니다, 끝나면 제가 정리하겠습니다"), (.casual, "자료 검토 부탁드려요, 끝나면 제가 정리할게요")])
+    func examplesShowFormalSpeechInEachTone(tone: Tone, output: String) {
+        let examples = TonePrompt.spec(for: tone, customSystemPrompt: nil, includeExamples: true).examples
+        #expect(examples.contains(.init(input: "자료 검토 부탁드립니다 끝나면 제가 정리하겠습니다", output: output)))
     }
 
     @Test func customPromptGetsOneLineAndTonedExamples() {
