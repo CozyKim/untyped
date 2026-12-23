@@ -29,7 +29,7 @@ private func temporaryFileURL() -> URL {
         "base_url", "model", "api_key", "hotkey", "toggle_enabled", "voice_commands_enabled", "voice_command_rules", "include_examples",
         "max_tokens", "log_enabled", "refine_timeout_seconds",
         "press_return", "target_app_press_return", "press_return_on_fallback",
-        "transcription_backend", "warm_up_enabled", "keep_alive_enabled", "keep_alive_interval_minutes",
+        "transcription_backend", "speech_model", "speech_api_key", "warm_up_enabled", "keep_alive_enabled", "keep_alive_interval_minutes",
     ])
     #expect(object["base_url"] as? String == "http://localhost:11434/v1")
     #expect(object["hotkey"] as? String == "right_command")
@@ -359,6 +359,71 @@ private let sampleWithTargetApp: AppConfig = {
     #expect(decoded.transcriptionBackend == .apple)
     #expect(decoded.apiKey == "sk-keep")
     #expect(decoded.toggleEnabled == false)
+}
+
+// MARK: - 외부 STT
+
+@Test func externalSpeechSettingsRoundTrip() throws {
+    var custom = sample
+    custom.transcriptionBackend = .externalSTT
+    custom.speechBaseURL = URL(string: "https://speech.example.com/v1")
+    custom.speechModel = "asr"
+    custom.speechAPIKey = "sk-speech"
+    let data = try JSONEncoder().encode(custom)
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(object["transcription_backend"] as? String == "external_stt")
+    #expect(object["speech_base_url"] as? String == "https://speech.example.com/v1")
+    #expect(object["speech_model"] as? String == "asr")
+    #expect(object["speech_api_key"] as? String == "sk-speech")
+    #expect(try JSONDecoder().decode(AppConfig.self, from: data) == custom)
+    #expect(TranscriptionBackend.externalSTT.refinesText)
+}
+
+@Test func missingOrBrokenSpeechSettingsKeepTheRestOfTheFile() throws {
+    for extra in ["", #","speech_base_url":"","speech_model":3,"speech_api_key":null"#] {
+        let json = #"{"api_key":"sk-keep","base_url":"http://127.0.0.1:8081/v1","model":"m"\#(extra)}"#
+        let decoded = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        #expect(decoded.apiKey == "sk-keep")
+        #expect(decoded.speechBaseURL == nil)
+        #expect(decoded.speechModel == "")
+        #expect(decoded.speechAPIKey == "")
+    }
+}
+
+@Test func speechServerSharesTheRefinerServerOnlyAtTheSameAddress() {
+    var config = sample
+    config.apiKey = "sk-refine"
+    config.speechModel = "asr"
+    // 주소를 비우면 다듬기 서버를 그대로 쓴다.
+    #expect(config.speechServer == SpeechServer(baseURL: config.baseURL, model: "asr", apiKey: "sk-refine"))
+    config.speechBaseURL = config.baseURL
+    #expect(config.speechServer.apiKey == "sk-refine")
+    config.speechAPIKey = "sk-speech"
+    #expect(config.speechServer.apiKey == "sk-speech")
+
+    // 다른 서버에는 다듬기 서버의 키를 절대 보내지 않는다.
+    config.speechBaseURL = URL(string: "https://speech.example.com/v1")
+    config.speechAPIKey = ""
+    #expect(config.speechServer.apiKey == nil)
+    config.speechAPIKey = "sk-speech"
+    #expect(config.speechServer.apiKey == "sk-speech")
+}
+
+/// 메뉴 문구가 "원본이 들어간다"고 했는데 아무것도 들어가지 않으면 사용자가 말을 잃는다.
+@Test func refinerDownNoticeSaysWhatWillActuallyBeInserted() {
+    var config = sample
+    config.transcriptionBackend = .apple
+    let rawOnly = "다듬기 서버에 연결할 수 없음 — 원본 받아쓰기만 삽입됩니다"
+    let nothing = "다듬기 서버에 연결할 수 없음 — 받아쓰기가 삽입되지 않습니다"
+    #expect(config.refinerDownNotice == rawOnly)
+    config.transcriptionBackend = .appleOnly
+    #expect(config.refinerDownNotice == nil)
+    config.transcriptionBackend = .llmAudio
+    #expect(config.refinerDownNotice == nothing)
+    config.transcriptionBackend = .externalSTT
+    #expect(config.refinerDownNotice == nothing)
+    config.speechBaseURL = URL(string: "https://speech.example.com/v1")
+    #expect(config.refinerDownNotice == rawOnly)
 }
 
 // MARK: - Keep Alive

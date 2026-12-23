@@ -39,8 +39,18 @@ private final class FakeLLM: TextRefiner, AudioRefiner {
     }
 }
 
+private struct FakeSpeech: SpeechToText {
+    let result: Result<String, RefinerError>
+    var delay: Duration = .zero
+
+    func transcribe(wav: Data) async throws -> String {
+        try await Task.sleep(for: delay)
+        return try result.get()
+    }
+}
+
 private func executor(
-    _ llm: FakeLLM, route: RecordingRoute = .frontmost, commands: Bool = true
+    _ llm: FakeLLM, route: RecordingRoute = .frontmost, commands: Bool = true, timeout: Duration = .seconds(5)
 ) -> ModeExecutor {
     var config = AppConfig.defaultConfig
     config.systemPrompt = "규칙"
@@ -50,7 +60,7 @@ private func executor(
         mode: ModeResolver.resolve(
             context: RecordingContext(route: route, frontmostAppID: nil, targetAppID: nil), settings: ModeSettings(config)
         ),
-        refiner: llm, audioRefiner: llm, timeout: .seconds(5)
+        refiner: llm, audioRefiner: llm, timeout: timeout
     )
 }
 
@@ -153,6 +163,56 @@ struct ModeExecutorTests {
         #expect(refinement.result == failed)
         #expect(refinement.timing.isLLMAudio)
         #expect(oneStep.requests == ["refineAudio:규칙"])
+    }
+
+    // MARK: - 외부 STT
+
+    @Test func externalTranscriptIsRefinedLikeAnAppleTranscript() async {
+        let llm = FakeLLM()
+        let execution = await executor(llm)
+            .run(wav: wav, speech: FakeSpeech(result: .success(" 원문\n")), speechTimeout: .seconds(5))
+        #expect(execution.result == .insert(.refined("다듬음"), raw: "원문"))
+        #expect(execution.timing.isApple)
+        // 녹음은 외부 STT만 받는다. LLM에는 글자만 간다.
+        #expect(llm.requests == ["refine:규칙"])
+    }
+
+    @Test func externalTranscriptSurvivesARefineFailure() async {
+        let llm = FakeLLM(refine: .failure(.truncated))
+        let execution = await executor(llm)
+            .run(wav: wav, speech: FakeSpeech(result: .success("원문")), speechTimeout: .seconds(5))
+        #expect(execution.result == .insert(.fallback("원문", .truncated), raw: "원문"))
+    }
+
+    @Test func externalTranscriptCanBeACommand() async {
+        let llm = FakeLLM()
+        let execution = await executor(llm)
+            .run(wav: wav, speech: FakeSpeech(result: .success("보내")), speechTimeout: .seconds(5))
+        #expect(execution.result == .command(.submit, raw: "보내"))
+        #expect(llm.requests == [])
+    }
+
+    /// 전사에 실패하면 넣을 글이 없다. 다듬기 실패와 섞이면 엉뚱한 서버를 확인하게 된다.
+    @Test func externalFailureInsertsNothingAndSkipsTheLLM() async {
+        let llm = FakeLLM()
+        let failed = await executor(llm)
+            .run(wav: wav, speech: FakeSpeech(result: .failure(.badStatus(404))), speechTimeout: .seconds(5))
+        #expect(failed.result == .transcriptionFailed(.failed(detail: "HTTP 404")))
+        let silent = await executor(llm)
+            .run(wav: wav, speech: FakeSpeech(result: .success("  ")), speechTimeout: .seconds(5))
+        #expect(silent.result == .transcriptionFailed(.emptyResult))
+        #expect(llm.requests == [])
+    }
+
+    @Test func externalTranscriptionHasItsOwnTimeout() async {
+        let slow = FakeSpeech(result: .success("보내"), delay: .milliseconds(300))
+        // 다듬기 제한 시간보다 오래 걸려도 전사 제한 시간 안이면 기다린다.
+        let waited = await executor(FakeLLM(), timeout: .milliseconds(20))
+            .run(wav: wav, speech: slow, speechTimeout: .seconds(10))
+        #expect(waited.result == .command(.submit, raw: "보내"))
+        let gaveUp = await executor(FakeLLM(), timeout: .seconds(10))
+            .run(wav: wav, speech: slow, speechTimeout: .milliseconds(20))
+        #expect(gaveUp.result == .transcriptionFailed(.timeout))
     }
 
     // MARK: - 번역

@@ -8,6 +8,8 @@ struct ModeExecution: Sendable {
         /// 넣을 것이 없다. raw는 로그에 남길 원문이다. 번역에 실패했을 때만 있고, 원문을 얻기 전에
         /// 실패했으면 nil이다.
         case failed(FallbackReason, raw: String?)
+        /// 외부 STT가 실패해 원문부터 없다. 다듬기 서버와 다른 서버라 따로 알린다.
+        case transcriptionFailed(FallbackReason)
     }
 
     let result: Result
@@ -23,7 +25,7 @@ struct ModeExecutor: Sendable {
     /// 요청마다 따로 적용한다.
     let timeout: Duration
 
-    /// Apple 전사 두 경로. refinesText가 false면 다듬지 않는다. 번역은 이 값과 상관없이 요청한다.
+    /// 전사문이 있는 경로. refinesText가 false면 다듬지 않는다. 번역은 이 값과 상관없이 요청한다.
     func run(transcript: String, transcription: Duration, refinesText: Bool) async -> ModeExecution {
         if let command = mode.command(for: transcript) {
             return ModeExecution(
@@ -42,6 +44,24 @@ struct ModeExecutor: Sendable {
             result: result,
             timing: .apple(transcription: transcription, refinement: .now - startedAt)
         )
+    }
+
+    /// 외부 STT 경로. 전사한 뒤로는 Apple 전사와 똑같이 처리한다. 실패해도 Apple 전사로 대체하지 않는다 —
+    /// 사용자가 고른 모델이 아닌 결과가 말없이 들어가면 안 된다.
+    func run(wav: Data, speech: any SpeechToText, speechTimeout: Duration) async -> ModeExecution {
+        let startedAt = ContinuousClock.now
+        let response = await requestLLMText(timeout: speechTimeout, server: "음성 인식 서버") {
+            try await speech.transcribe(wav: wav)
+        }
+        let transcription = ContinuousClock.now - startedAt
+        switch response {
+        case .failed(let reason):
+            return ModeExecution(
+                result: .transcriptionFailed(reason), timing: .appleOnly(transcription: transcription)
+            )
+        case .text(let text):
+            return await run(transcript: text, transcription: transcription, refinesText: true)
+        }
     }
 
     /// LLM 오디오 경로. 첫 요청이 실패하면 넣을 원문이 없다. Apple 전사로 몰래 대체하지 않는다 —

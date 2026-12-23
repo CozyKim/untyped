@@ -9,6 +9,8 @@ enum TranscriptionBackend: String, Codable, CaseIterable, Sendable {
     case llmAudio = "llm_audio"
     /// STT만 — SpeechAnalyzer 전사를 다듬지 않고 그대로 넣는다. 다듬기 서버가 필요 없다.
     case appleOnly = "apple_only"
+    /// 2단계 — 녹음을 외부 STT 서버로 전사한 뒤 LLM이 텍스트를 다듬는다. SpeechAnalyzer는 쓰지 않는다.
+    case externalSTT = "external_stt"
 
     /// LLM이 텍스트를 만드는 경로인지. 예열, 메뉴의 서버 안내, 다듬기 요청이 모두 이 값으로 갈린다.
     var refinesText: Bool { self != .appleOnly }
@@ -80,6 +82,10 @@ struct AppConfig: Codable, Equatable, Sendable {
     /// 전사 경로. 1단계(LLM 오디오)는 실패하면 넣을 원본이 없어 아무것도 넣지 않으므로
     /// 기본은 Apple 2단계다.
     var transcriptionBackend: TranscriptionBackend = .apple
+    /// 외부 STT 서버 주소. nil이면 다듬기 서버를 함께 쓴다.
+    var speechBaseURL: URL? = nil
+    var speechModel: String = ""
+    var speechAPIKey: String = ""
     /// 키를 누를 때 다듬기 서버를 예열할지(health 확인 뒤 필요하면 1토큰 요청). 모델이 항상
     /// 올라와 있는 서버에서는 녹음 시작과 겹치는 요청이 부하만 되므로 끌 수 있다.
     var warmUpEnabled: Bool = true
@@ -114,6 +120,9 @@ struct AppConfig: Codable, Equatable, Sendable {
         case targetAppPressReturn = "target_app_press_return"
         case pressReturnOnFallback = "press_return_on_fallback"
         case transcriptionBackend = "transcription_backend"
+        case speechBaseURL = "speech_base_url"
+        case speechModel = "speech_model"
+        case speechAPIKey = "speech_api_key"
         case warmUpEnabled = "warm_up_enabled"
         case keepAliveEnabled = "keep_alive_enabled"
         case keepAliveInterval = "keep_alive_interval_minutes"
@@ -276,6 +285,9 @@ extension AppConfig {
         let rawBackend = try container.decodeIfPresent(String.self, forKey: .transcriptionBackend)
         transcriptionBackend = rawBackend.flatMap(TranscriptionBackend.init(rawValue:))
             ?? Self.defaultConfig.transcriptionBackend
+        speechBaseURL = try? container.decodeIfPresent(URL.self, forKey: .speechBaseURL)
+        speechModel = (try? container.decodeIfPresent(String.self, forKey: .speechModel)) ?? ""
+        speechAPIKey = (try? container.decodeIfPresent(String.self, forKey: .speechAPIKey)) ?? ""
         warmUpEnabled = try container.decodeIfPresent(Bool.self, forKey: .warmUpEnabled)
             ?? Self.defaultConfig.warmUpEnabled
         keepAliveEnabled = try container.decodeIfPresent(Bool.self, forKey: .keepAliveEnabled)
@@ -298,6 +310,33 @@ extension AppConfig {
         guard enabled else { return false }
         if case .fallback = outcome { return pressReturnOnFallback }
         return true
+    }
+}
+
+extension AppConfig {
+    /// 외부 STT 요청을 보낼 곳. 다듬기 서버의 키는 주소가 같을 때만 함께 쓴다 — 다른 서비스에 키가 새면 안 된다.
+    var speechServer: SpeechServer {
+        let url = speechBaseURL ?? baseURL
+        let sharedKey = url == baseURL ? apiKeyOrNil : nil
+        return SpeechServer(
+            baseURL: url, model: speechModel, apiKey: speechAPIKey.isEmpty ? sharedKey : speechAPIKey
+        )
+    }
+}
+
+extension AppConfig {
+    /// 다듬기 서버에 연결할 수 없을 때 메뉴에 보일 안내.
+    var refinerDownNotice: String? {
+        let insertsRaw: Bool
+        switch transcriptionBackend {
+        // 서버가 꺼져 있는 것이 정상이라 안내하지 않는다.
+        case .appleOnly: return nil
+        case .apple: insertsRaw = true
+        case .llmAudio: insertsRaw = false
+        // 전사까지 같은 서버가 맡으면 원본도 없다.
+        case .externalSTT: insertsRaw = speechServer.baseURL != baseURL
+        }
+        return "다듬기 서버에 연결할 수 없음 — " + (insertsRaw ? "원본 받아쓰기만 삽입됩니다" : "받아쓰기가 삽입되지 않습니다")
     }
 }
 
