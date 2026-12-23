@@ -208,3 +208,34 @@ private func temporaryLogURL() -> URL {
     #expect(lines[0].hasSuffix("삽입 안 함 (번역 시간 초과)"))
     #expect(lines[1...] == ["모드: 번역 → 영어", "원인: 응답 없음", "STT : 내일 봐요"])
 }
+
+// MARK: - 입력 환경
+
+@Test func environmentLineFollowsTheInsertionLine() {
+    let entry = DictationLog.entry(
+        raw: "원문", outcome: .refined("결과"), recorded: .seconds(3), at: fixedDate, timeZone: seoul,
+        insertion: "현재 앱 · 키보드 포커스 변경", environment: "앞 앱 dev.herdr.app · 키보드 at.studio.AsideBrowser"
+    )
+    #expect(entry == """
+    [2026-09-11 22:10:33] 녹음 3.0초 · 다듬음
+    입력: 현재 앱 · 키보드 포커스 변경
+    환경: 앞 앱 dev.herdr.app · 키보드 at.studio.AsideBrowser
+    STT : 원문
+    결과: 결과
+
+    """)
+}
+
+@Test func failedCommandRecordsTheEnvironmentAfterTheCause() {
+    // "이 입력창에서는 명령을 처리할 수 없음"만으로는 어느 앱의 어떤 요소였는지 알 수 없다.
+    let entry = DictationLog.failureEntry(
+        label: "음성 명령 중단", recorded: .seconds(1), at: fixedDate, timeZone: seoul,
+        cause: "이 입력창에서는 명령을 처리할 수 없음", environment: "앞 앱 dev.herdr.app · 요소 AXWindow"
+    )
+    #expect(entry == """
+    [2026-09-11 22:10:33] 녹음 1.0초 · 삽입 안 함 (음성 명령 중단)
+    원인: 이 입력창에서는 명령을 처리할 수 없음
+    환경: 앞 앱 dev.herdr.app · 요소 AXWindow
+
+    """)
+}

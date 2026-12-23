@@ -49,7 +49,8 @@ enum DictationLog {
     static func entry(
         raw: String?, outcome: RefineOutcome, recorded: Duration,
         at date: Date, timeZone: TimeZone = .current, cause: String? = nil,
-        timing: DictationTiming? = nil, insertion: String? = nil, mode: String? = nil
+        timing: DictationTiming? = nil, insertion: String? = nil, environment: String? = nil,
+        mode: String? = nil
     ) -> String {
         let status = switch outcome {
         case .refined: raw == nil ? "오디오에서 바로 다듬음" : "다듬음"
@@ -59,7 +60,7 @@ enum DictationLog {
         let insertionLine = insertion.map { "입력: \($0)\n" } ?? ""
         return """
         \(header(status: status, recorded: recorded, at: date, timeZone: timeZone))
-        \(modeLine(mode))\(timingLine(timing))\(causeLine(cause))\(insertionLine)\(sttLine(raw))결과: \(outcome.text)
+        \(modeLine(mode))\(timingLine(timing))\(causeLine(cause))\(insertionLine)\(environmentLine(environment))\(sttLine(raw))결과: \(outcome.text)
 
         """
     }
@@ -69,10 +70,10 @@ enum DictationLog {
     static func failureEntry(
         label: String, recorded: Duration,
         at date: Date, timeZone: TimeZone = .current, cause: String? = nil,
-        timing: DictationTiming? = nil, raw: String? = nil, mode: String? = nil
+        timing: DictationTiming? = nil, environment: String? = nil, raw: String? = nil, mode: String? = nil
     ) -> String {
         header(status: "삽입 안 함 (\(label))", recorded: recorded, at: date, timeZone: timeZone)
-            + "\n" + modeLine(mode) + timingLine(timing) + causeLine(cause) + sttLine(raw)
+            + "\n" + modeLine(mode) + timingLine(timing) + causeLine(cause) + environmentLine(environment) + sttLine(raw)
     }
 
     private static func header(
@@ -88,6 +89,11 @@ enum DictationLog {
     /// 기본 받아쓰기가 아닌 모드의 이름. 헤더 바로 아래에 두어 무엇을 시도한 기록인지 먼저 읽게 한다.
     private static func modeLine(_ mode: String?) -> String {
         mode.map { "모드: \($0)\n" } ?? ""
+    }
+
+    /// 어느 앱의 어떤 요소에 넣으려 했는지. 앱 ID와 요소 종류뿐이고 입력 내용은 없다.
+    private static func environmentLine(_ environment: String?) -> String {
+        environment.map { "환경: \($0)\n" } ?? ""
     }
 
     private static func sttLine(_ raw: String?) -> String {
