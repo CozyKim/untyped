@@ -138,7 +138,7 @@ struct SettingsView: View {
             }
             Section("전용 녹음 단축키") {
                 ShortcutPicker("AI 수정", shortcut: $draft.config.editHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
-                Text("현재 입력창을 고칩니다. ‘수정’ 같은 명령어 없이 ‘내일을 오늘로 바꿔’처럼 수정 내용만 말하세요. 전송하지 않습니다. 수정에는 다듬기 서버가 필요합니다.")
+                Text("현재 입력창을 고칩니다. ‘수정’ 같은 명령어 없이 ‘내일을 오늘로 바꿔’처럼 수정 내용만 말하세요. 글을 선택하고 누르면 선택한 부분만 ‘더 정중하게’, ‘영어로’ 같은 지시대로 다시 씁니다. 전송하지 않습니다. 수정에는 다듬기 서버가 필요합니다.")
                     .font(.caption).foregroundStyle(.secondary)
                 ShortcutPicker("일반 받아쓰기 전용", shortcut: $draft.config.literalHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
                 Text("‘수정’, ‘보내’도 본문으로 입력합니다. 선택한 전사·다듬기 방식은 유지하고, 넣은 뒤 자동 Return은 누르지 않습니다.")

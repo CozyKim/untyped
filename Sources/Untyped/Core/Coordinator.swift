@@ -258,9 +258,11 @@ final class Coordinator {
     /// 키를 이어받을 때도 부른다. 그때는 captureSettings를 새로 찍지 않아 처음 녹음의 설정을 유지한다.
     private func configureCaptureIntent(_ route: RecordingRoute) {
         captureRecipient = KeyboardRecipient.current()
+        // AI 수정은 선택한 글이 있는지에 따라 할 일이 달라지므로 입력창을 먼저 읽는다.
+        let editInput = route == .edit ? VoiceCommandInput.capture(readsSelection: true) : nil
         let context = RecordingContext(
             route: route, frontmostAppID: captureRecipient?.bundleID,
-            targetAppID: config.targetAppBundleID
+            targetAppID: config.targetAppBundleID, hasSelection: editInput?.selection != nil
         )
         captureMode = ModeResolver.resolve(context: context, settings: captureSettings)
         commandInput = nil
@@ -269,7 +271,7 @@ final class Coordinator {
         commandTarget = nil
         if captureMode.acceptsCommands {
             commandOrigin = NSWorkspace.shared.frontmostApplication
-            let originInput = VoiceCommandInput.capture()
+            let originInput = route == .edit ? editInput : VoiceCommandInput.capture()
             commandOriginHasFocus = originInput?.isCurrent ?? VoiceCommandInput.captureFocus()
             if route.destination == .targetApp {
                 commandTarget = config.targetAppBundleID.flatMap { TargetApp.runningApplication(bundleID: $0) }
@@ -389,11 +391,11 @@ final class Coordinator {
 
         switch execution.result {
         case .command(let command, let raw):
+            // 받아쓰기 키로 말한 명령에는 말투가 쓰이지 않는다.
+            let label: String? = if case .dictate = mode.task { nil } else { mode.label }
             await finishVoiceCommand(
                 command, raw: raw, destination: destination, recorded: recorded,
-                timeout: timeout, timing: execution.timing,
-                // 받아쓰기 키로 말한 명령에는 말투가 쓰이지 않는다.
-                mode: mode.task == .edit ? mode.label : nil
+                timeout: timeout, timing: execution.timing, mode: label
             )
         case .failed(let reason, let raw):
             let label = if case .translate = mode.task { reason.label(for: "번역") } else { reason.label }
@@ -505,6 +507,10 @@ final class Coordinator {
             result = await VoiceCommandProcessor.run(command, input: input) { text, instruction in
                 await requestLLMText(timeout: timeout) {
                     try await client.edit(text, instruction: instruction)
+                }
+            } rewrite: { selection, instruction in
+                await requestLLMText(timeout: rewriteTimeout(base: timeout, selectedLength: selection.selected.count)) {
+                    try await client.rewrite(selection, instruction: instruction)
                 }
             }
         }
