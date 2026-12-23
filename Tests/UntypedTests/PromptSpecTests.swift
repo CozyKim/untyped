@@ -11,15 +11,15 @@ private func digest(_ messages: some Encodable) throws -> String {
 
 struct PromptSpecTests {
     @Test func defaultPromptMessagesKeepTheirExactBytes() throws {
-        // 프롬프트를 호출마다 넘기기 전(f2ba41a)의 코드로 계산한 값이다. 기본 프롬프트를 일부러 바꿀 때만 고친다.
+        // 기본 프롬프트·예시를 일부러 바꿀 때만 갱신한다(로그 실패 패턴 개선: 정정/대조 구분, 용어 6개, 예시 10쌍).
         var config = AppConfig.defaultConfig
         #expect(try digest(RefinementPrompt.messages(for: "원문", prompt: config.dictationPrompt))
-            == "e6b773ab3e22eb1b4e9542ae81ed62b62076cef214287d4ec930e50e155056f1")
+            == "f0959b5c28877c5912a230ca10bfda8f1fd1a381e999a792a55e5529c2f687c3")
         #expect(try digest(RefinementPrompt.audioMessages(wav: Data([1, 2, 3]), prompt: config.dictationPrompt))
-            == "f26e17b79dd8f9061cd6601b3c2e25cec9808b23f6effa043e696879854412fa")
+            == "dc5e5c504692da1ea581344dd78fe3d17e7ba75371a361149fe00bef56efd422")
         config.includeExamples = false
         #expect(try digest(RefinementPrompt.messages(for: "원문", prompt: config.dictationPrompt))
-            == "1f08ef45b5afdeb04d9e31534fc0921c1e14380ff853d4b4dcb4d3a8cf9b25d8")
+            == "97c3805a04c5fdc64f99f7519a78a233990a18c4a0bf7f749d4e0cdb1fa30df0")
     }
 
     @Test func customPromptAndExampleSettingAreIndependent() {

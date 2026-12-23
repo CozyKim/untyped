@@ -10,12 +10,12 @@ enum RefinementPrompt {
     /// 대응을 병기한 판은 점수가 같으면서 길이만 늘어 희석을 키운다.
     /// 항목을 늘릴 때는 회귀 스위트로 확인한다.
     private static let glossary = """
-    PR, approve, review, merge, main, branch, commit, rebase, push, pull, revert, \
+    PR, approve, review, merge, main, master, branch, commit, rebase, push, pull, revert, worktree, \
     deploy, staging, production, rollback, endpoint, timeout, retry, logic, log, debug, error, \
     authentication, authorization, token, refactoring, dependency, injection, container, restart, \
-    cache, migration, schema, queue, worker, latency, throughput, build, release, hotfix, \
+    cache, migration, schema, queue, worker, latency, throughput, build, release, hotfix, hook, cron, \
     agent, subagent, orchestrator, prompt, context, embedding, langchain, typeless, diagram, \
-    TTS, STT, LLM, API, SDK, CLI, UI, repo, config
+    TTS, STT, LLM, API, SDK, CLI, UI, repo, config, JSON, TOML
     """
 
     /// 기본 시스템 프롬프트. 설정 창에서 바꾸지 않았을 때 쓰이고, "기본값으로 되돌리기"의
@@ -23,15 +23,18 @@ enum RefinementPrompt {
     ///
     /// 규칙은 넷을 넘기지 않는다. 같은 내용을 여섯으로 나눠 쓴 판이
     /// 회귀 스위트에서 더 낮은 점수를 냈다. 규칙이 많아지면 각각의 영향력이 희석된다.
-    static let defaultSystemPrompt = systemPrompt(lastRule: "문장부호와 띄어쓰기를 정리한다. 그 외의 내용은 바꾸지 않는다.")
+    static let defaultSystemPrompt = systemPrompt(
+        lastRule: "문장부호와 띄어쓰기를 정리한다. 원문의 물음표, 말투, 말하는 주체(요청·질문·서술)와 그 외의 내용은 바꾸지 않는다."
+    )
 
     /// 마지막 규칙만 바꿔 끼운 기본 프롬프트. 말투는 규칙을 늘리지 않고 이 자리를 바꾼다.
     static func systemPrompt(lastRule: String) -> String {
         """
         받아쓰기 원문을 다듬는다.
-        1. 정정 표시어('아니', '아니다', '그게 아니라')가 나오면 표시어와 그 앞의 말을 전부 지우고 \
-        뒤의 말만 남긴다. 앞뒤 주제가 달라도 마찬가지다. 문장이 길고 절이 여러 개여도 똑같이 적용한다.
-        2. 군말(어, 음, 그, 그 뭐지)과 더듬어 반복한 말을 지운다.
+        1. 말하다 고쳐 말한 정정('아니', '아니다', '그게 아니라')은 고치기 전 말과 표시어를 지우고 \
+        고친 내용만 남긴다. 단, 'A가 아니라 B'처럼 의미를 대조·부정하는 문장은 앞뒤를 모두 유지하고, \
+        문장 끝에서 특정 단어만 고치면 앞 문장의 그 단어만 바꾼다.
+        2. 군말(어, 음, 그, 그 뭐지)과 더듬어 반복한 말만 지운다. 인사말이나 단어 첫 음절은 지우지 않는다.
         3. 아래 사전의 단어가 음차돼 있으면 영문으로 되돌린다. 사전에 없는 말은 손대지 않는다.
           사전: \(glossary)
         4. \(lastRule)
@@ -66,6 +69,12 @@ enum RefinementPrompt {
         // 8. 음절을 더듬어 반복한 경우
         .init(input: "그 다 다이얼 다 다이어그램으로 그려줘 그려줘",
               output: "다이어그램으로 그려줘"),
+        // 9. 문장 끝에서 특정 단어만 정정
+        .init(input: "부서에서 보낸 메일이 왜 안 오지 부서가 아니라 본사",
+              output: "본사에서 보낸 메일이 왜 안 오지?"),
+        // 10. 대조·부정('A가 아니라 B')과 물음표 유지
+        .init(input: "자동화로 교체하는 게 아니라 수동 확인도 같이 해야 하는 거 아니야?",
+              output: "자동화로 교체하는 게 아니라 수동 확인도 같이 해야 하는 거 아니야?"),
     ]
 
     /// 시스템 메시지는 받은 프롬프트를 그대로 쓴다. 매 호출 바이트 단위로 같아야

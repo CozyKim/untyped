@@ -55,6 +55,25 @@ let dictationCases = [
     "죄송한데 그건 제 잘못이 아니라 서버 타임아웃 때문이었어요",
     "회비는 2만 5천원이고 7월 8일까지 입금해 주세요",
     "음 그 그 문서는 어 위키에 위키에 올려뒀어요",
+    "웹 검색 대신 실거래 API로 교체하는 게 아니라 실거래 API도 겸해서 같이 봐줘.",
+    "그림에서 파는 게 훨씬 저렴한 이유는 뭐지 그림이 아니라 크림.",
+    "오픈 AI 가 아니라 오픈 바이킹 바이킹.",
+    "링크도 보내줘.",
+    "그래 진행해.",
+    "그럼 코드상으로 크게 바뀐 게 없겠네?",
+    "그냥 어사이드로 로그인하는 방식으로 바꾸면 안 되나?",
+    "안녕 지금 이건 테스트야.",
+    "세로 빌드에서 빌드 해서 지금 쓰고 있는 앱을 교체시켜줘.",
+    "프리필 속도도 간단하게 좀 둘이 비교해 줘.",
+    "1번 테스트 해 봐.",
+    "첫 번째 추천 말고 1번 추천으로 세팅 해줘.",
+    "1번 로고 확인해 봐.",
+    "현재까지 사인 로고들을 보고 확인해봐.",
+    "오픈 바이킹에 무슨 내용 저장되어 있어?",
+    "고스티에서는 왜 안 되는 거예요 고스티에서도 하고 싶은데. 고스트가 아니라 고스티",
+    "에이치씨를 통해서 워크트리를 만드는 방법 알려줘.",
+    "그럼 그 설정대로 톰 엘 파일에 적용 해 줘.",
+    "워크트리 관련 기능이 제대로 동작 나는데 코덱스한테 물어 보고 고치라고 해봐",
 ]
 
 /// 반말, "-습니다"로 말한 문장, 목록, 짧은 대답을 섞는다. 문장이 아닌 말의 내용이 남는지도 함께 본다.
@@ -80,6 +99,10 @@ let toneCases = [
     "설정을 바꾸고 다시 시도하겠습니다",
     "피알 리뷰 부탁드립니다 어프루브되면 제가 머지하겠습니다",
     "공유드립니다 의견 있으시면 알려 주시기 바랍니다",
+    "그래 진행해.",
+    "이어서 진행",
+    "링크도 보내줘.",
+    "내일까지 자료 보내줘 확인하고 연락할게",
 ]
 
 /// 【】가 선택한 글이다.
@@ -101,6 +124,23 @@ let rewriteCases = [
     ("【" + (1...40).map { "\($0)번 항목은 담당자가 \($0 * 3)일까지 확인하고 알려줘." }.joined(separator: " ") + "】", "정중한 말투로 바꿔줘"),
 ]
 
+/// 기본 프롬프트와, 직접 고친 프롬프트가 있으면 그것으로도 돌린다.
+var dictationSuites = [Suite(
+    title: "받아쓰기 · 기본 프롬프트",
+    prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: RefinementPrompt.examples),
+    cases: dictationCases
+)]
+if let custom = settings.system_prompt {
+    dictationSuites.append(Suite(
+        title: "받아쓰기 · 직접 고친 프롬프트",
+        prompt: PromptSpec(
+            system: custom,
+            examples: (settings.include_examples ?? true) ? RefinementPrompt.examples : []
+        ),
+        cases: dictationCases
+    ))
+}
+
 /// 기본 프롬프트와, 직접 고친 프롬프트가 있으면 그것으로도 돌린다. 말투를 넣는 방법이 서로 다르다.
 let toneSuites = Tone.allCases.flatMap { tone in
     var suites = [Suite(
@@ -121,11 +161,7 @@ let toneSuites = Tone.allCases.flatMap { tone in
 }
 
 let suites: [String: [Suite]] = [
-    "dictation": [Suite(
-        title: "받아쓰기",
-        prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: RefinementPrompt.examples),
-        cases: dictationCases
-    )],
+    "dictation": dictationSuites,
     "translate": TranslationTarget.allCases.map {
         Suite(title: "번역 → \($0.displayName)", prompt: TranslationPrompt.spec(for: $0), cases: translationCases, isTranslation: true)
     },

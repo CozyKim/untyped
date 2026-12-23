@@ -33,7 +33,7 @@ right ⌥ down ──▶ mic (AVAudioEngine) ──▶ SpeechAnalyzer (on-device
                                                    │ raw transcript
                                                    ▼
                                   local LLM  /v1/chat/completions
-                                  (4 rules + glossary + 8 few-shot pairs)
+                                  (4 rules + glossary + 10 few-shot pairs)
                                                    │ refined text   (timeout / error → raw)
                                                    ▼
                                    clipboard ──▶ synthesized ⌘V ──▶ new text retained
@@ -136,7 +136,7 @@ Menu → **설정…** (Settings). Changes apply on **저장** (Save) without re
 | 모델 유지 (Keep Alive) | `keep_alive_enabled` | `false` | for servers that cannot pin a model: periodically send the 1-token warm-up request so the model's idle TTL keeps restarting — see [Keep Alive](#keep-alive) |
 | 유지 요청 간격 | `keep_alive_interval_minutes` | `5` | one of `1`, `2`, `5`, `10`, `15`, `30`; any other value reads as `5`. Must be shorter than the server's idle-unload time |
 | 시스템 프롬프트 | `system_prompt` | *(absent = built-in)* | only written when it differs from the built-in default |
-| 기본 예시 포함 | `include_examples` | `true` | the 8 few-shot pairs; turn off for prompts of a different nature (e.g. translation) |
+| 기본 예시 포함 | `include_examples` | `true` | the 10 few-shot pairs; turn off for prompts of a different nature (e.g. translation) |
 | 단축키 | `hotkey` | `right_option` | one of left/right × `option`, `command`, `control`, `shift` |
 | 토글 녹음 | `toggle_enabled` | `true` | off = record only while held |
 | 음성으로 수정·보내기 | `voice_commands_enabled` | `true` | “수정, …” edits the field; standalone “보내” posts Return. Editing needs the refinement server |
@@ -261,7 +261,7 @@ Sources/Untyped/
               RewritePrompt.swift      rules and examples for rewriting selected text
               VoiceSelection.swift     checks the selected range and sets outer whitespace aside
               VoiceEditPlan.swift      turns a reply into the ranges to replace
-              RefinementPrompt.swift   4 rules + glossary + 8 few-shot pairs; text or audio as the final turn
+              RefinementPrompt.swift   4 rules + glossary + 10 few-shot pairs; text or audio as the final turn
               MultipartChatMessage.swift  chat message whose content is a string or `input_audio`/`text` parts
   Output/     TextInserter.swift       clipboard write → ⌘V → optional Return (restore only on pre-paste failure)
               TargetApp.swift          activate the configured app → TextInserter → return to the previous app

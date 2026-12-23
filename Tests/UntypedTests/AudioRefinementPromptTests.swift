@@ -13,8 +13,8 @@ import Foundation
     let data = try JSONEncoder().encode(messages)
     let array = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
 
-    // system 1 + (user, assistant) * 8 + user(audio) 1 = 18 — 텍스트 경로와 같은 수
-    #expect(array.count == 18)
+    // system 1 + (user, assistant) * 10 + user(audio) 1 = 22 — 텍스트 경로와 같은 수
+    #expect(array.count == 22)
     #expect(array[0]["role"] as? String == "system")
     // 프리픽스는 문자열 content — 파트 배열을 시스템 역할에서 거부하는 서버가 있고, 텍스트
     // 경로와 바이트 단위로 같아야 프리픽스 캐시를 공유한다.
@@ -22,7 +22,7 @@ import Foundation
     #expect(array[1]["content"] as? String == RefinementPrompt.examples[0].input)
     #expect(array[2]["content"] as? String == RefinementPrompt.examples[0].output)
 
-    let last = array[17]
+    let last = array[21]
     #expect(last["role"] as? String == "user")
     let parts = try #require(last["content"] as? [[String: Any]])
     #expect(parts.count == 2)
