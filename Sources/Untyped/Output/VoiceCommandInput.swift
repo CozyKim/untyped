@@ -117,6 +117,8 @@ struct VoiceCommandInput {
         let text = transient ? nil : value()
         let picked = readsSelection && text != nil ? currentSelection(element) : nil
         var stage = ""
+        /// 이 입력창이 위치를 셀 때 줄바꿈을 빼는지. 한 번 알아내면 다음 수정부터 그쪽을 먼저 선택한다.
+        var skipsLineBreaks = false
 
         /// 선택을 확인하고 붙여넣은 뒤 결과를 확인한다. 선택할 수 없는 입력창은 고칠 수도 없다고 본다.
         func write(
@@ -167,25 +169,34 @@ struct VoiceCommandInput {
             isCurrent: { matchesFocus(recipient, element: element) },
             read: { transient ? nil : value() },
             writeRange: { range, replacement, expected in
-                await write(
-                    replacement, before: expected,
+                let target = target(range, replacement: replacement, in: expected)
+                var chosen: NSRange?
+                return await write(
+                    target.replacement, before: expected,
                     after: (expected as NSString).replacingCharacters(in: range, with: replacement), name: "부분 수정",
                     select: {
-                        var selection = CFRange(location: range.location, length: range.length)
-                        guard let selectionValue = AXValueCreate(.cfRange, &selection) else { return false }
-                        let changed = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectionValue)
-                        stage = "선택 설정 \(changed.rawValue) · 요청 \(range.location),\(range.length)"
-                        guard changed == .success else { return false }
-                        let startedAt = ContinuousClock.now
-                        let ready = await waitForSelection(
-                            isCurrent: { matchesFocus(recipient, element: element) },
-                            hasExpectedText: { TextInserter.exactlyMatches(value(), expected) },
-                            matchesSelection: { selectionMatches(element, range: range) }
-                        )
-                        stage = "선택 확인 \(ready) · \((ContinuousClock.now - startedAt).tenths)초"
-                        return ready
+                        for candidate in skipsLineBreaks ? target.candidates.reversed() : target.candidates {
+                            var selection = CFRange(location: candidate.location, length: candidate.length)
+                            guard let selectionValue = AXValueCreate(.cfRange, &selection) else { return false }
+                            let changed = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectionValue)
+                            stage = "선택 설정 \(changed.rawValue) · 요청 \(candidate.location),\(candidate.length)"
+                            guard changed == .success else { return false }
+                            let startedAt = ContinuousClock.now
+                            let ready = await waitForSelection(
+                                isCurrent: { matchesFocus(recipient, element: element) },
+                                hasExpectedText: { TextInserter.exactlyMatches(value(), expected) },
+                                matchesSelection: { selectionMatches(element, range: candidate, text: target.text) }
+                            )
+                            stage = "선택 확인 \(ready) · \((ContinuousClock.now - startedAt).tenths)초"
+                            if ready {
+                                chosen = candidate
+                                skipsLineBreaks = candidate != target.candidates[0]
+                                return true
+                            }
+                        }
+                        return false
                     },
-                    isSelected: { selectionMatches(element, range: range) }
+                    isSelected: { chosen.map { selectionMatches(element, range: $0, text: target.text) } ?? false }
                 )
             },
             postReturn: {
@@ -240,8 +251,64 @@ struct VoiceCommandInput {
         return selection(range: selectedRange(element), text: text)
     }
 
-    private static func selectionMatches(_ element: AXUIElement, range: NSRange) -> Bool {
-        if case .value(range) = selectedRange(element) { true } else { false }
+    /// 부분 수정에서 선택할 곳.
+    struct Target: Equatable {
+        let text: String
+        let replacement: String
+        /// 차례로 선택해 보고 잡힌 글이 text인 쪽을 쓴다.
+        let candidates: [NSRange]
+    }
+
+    /// Chromium 편집기는 위치를 셀 때 줄바꿈을 빼먹어, 그대로 선택하면 뒤쪽의 다른 글자를 바꾼다. 앞에 줄바꿈이
+    /// 있으면 두 가지 위치를 모두 후보로 둔다. 글자를 넣기만 하는 수정은 선택된 글로 확인할 수 없으므로 옆 글자까지 함께
+    /// 바꾼다.
+    static func target(_ range: NSRange, replacement: String, in text: String) -> Target {
+        let source = text as NSString
+        func breaks(_ part: NSRange) -> Int {
+            source.substring(with: part).reduce(0) { $0 + ($1.isNewline ? $1.utf16.count : 0) }
+        }
+        guard breaks(NSRange(location: 0, length: NSMaxRange(range))) > 0 else {
+            return Target(text: source.substring(with: range), replacement: replacement, candidates: [range])
+        }
+        var range = range
+        var replacement = replacement
+        if range.length == 0 {
+            let previous = source.rangeOfComposedCharacterSequence(at: range.location - 1)
+            if breaks(previous) == 0 {
+                range = previous
+                replacement = source.substring(with: previous) + replacement
+            } else if range.location < source.length {
+                let next = source.rangeOfComposedCharacterSequence(at: range.location)
+                if breaks(next) == 0 {
+                    range = next
+                    replacement += source.substring(with: next)
+                }
+            }
+        }
+        let skipping = NSRange(
+            location: range.location - breaks(NSRange(location: 0, length: range.location)),
+            length: range.length - breaks(range)
+        )
+        // 고를 글이 있는데 길이가 0이면 Backspace가 앞 글자를 지운다.
+        let isUsable = skipping != range && (skipping.length > 0 || range.length == 0)
+        return Target(
+            text: source.substring(with: range), replacement: replacement,
+            candidates: isUsable ? [range, skipping] : [range]
+        )
+    }
+
+    /// 문단 사이의 줄바꿈 개수는 전체 값과 선택 문자열에서 다를 수 있다. 그 밖에는 정확히 같아야 한다.
+    static func isExpected(_ expected: String, selected: String) -> Bool {
+        TextInserter.exactlyMatches(selected, expected)
+            || (expected.contains(where: \.isNewline) && TextInserter.matchesIgnoringWhitespace(selected, expected))
+    }
+
+    private static func selectionMatches(_ element: AXUIElement, range: NSRange, text: String) -> Bool {
+        guard case .value(range) = selectedRange(element) else { return false }
+        // 선택된 글을 알려 주지 않는 앱에서는 위치만 확인한다.
+        guard case .value(let value) = read(element, kAXSelectedTextAttribute), let selected = value as? String,
+              !selected.isEmpty else { return true }
+        return isExpected(text, selected: selected)
     }
 
     private static func selectedRange(_ element: AXUIElement) -> Read<NSRange> {

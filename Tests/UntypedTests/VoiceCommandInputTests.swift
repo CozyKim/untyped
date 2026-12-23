@@ -191,4 +191,43 @@ struct VoiceCommandInputTests {
             #expect(writes == 1)
         }
     }
+
+    /// Chromium 편집기는 위치를 셀 때 줄바꿈을 빼먹는다. 선택된 글을 보고 어느 쪽 위치인지 가린다.
+    @Test func positionsAfterALineBreakAreTriedBothWays() {
+        let text = "첫 줄 😀\n둘째 줄은 이것입니다.\n끝"
+        let range = (text as NSString).range(of: "이것")
+        let target = VoiceCommandInput.target(range, replacement: "저것", in: text)
+        #expect(target.text == "이것" && target.replacement == "저것")
+        #expect(target.candidates == [range, NSRange(location: range.location - 1, length: 2)])
+        let across = VoiceCommandInput.target((text as NSString).range(of: "다.\n끝"), replacement: "다. 끝", in: text)
+        #expect(across.candidates.last == NSRange(location: 16, length: 3))
+        // 줄바꿈만 지우는 수정에서 길이가 0인 후보를 쓰면 Backspace가 앞 글자를 지운다.
+        let newline = NSRange(location: 1, length: 1)
+        #expect(VoiceCommandInput.target(newline, replacement: "", in: "가\n나").candidates == [newline])
+    }
+
+    @Test func positionsBeforeAnyLineBreakAreUsedAsTheyAre() {
+        let target = VoiceCommandInput.target(NSRange(location: 2, length: 0), replacement: "실", in: "회의 시작\n끝")
+        #expect(target.candidates == [NSRange(location: 2, length: 0)])
+        #expect(target.replacement == "실")
+    }
+
+    /// 글자를 넣기만 하면 선택된 글이 없어 위치를 확인할 수 없다. 옆 글자를 함께 바꿔 확인한다.
+    @Test(arguments: [("가\n회의 시작", 4, "의", "의실"), ("가\n회의", 2, "회", "실회"), ("가\n👨‍👩‍👧", 10, "👨‍👩‍👧", "👨‍👩‍👧실")])
+    func insertionsAfterALineBreakIncludeANeighbour(text: String, location: Int, neighbour: String, replacement: String) {
+        let target = VoiceCommandInput.target(NSRange(location: location, length: 0), replacement: "실", in: text)
+        #expect(target.text == neighbour)
+        #expect(target.replacement == replacement)
+        #expect((text as NSString).substring(with: target.candidates[0]) == neighbour)
+        #expect((text as NSString).replacingCharacters(in: target.candidates[0], with: target.replacement)
+            == (text as NSString).replacingCharacters(in: NSRange(location: location, length: 0), with: "실"))
+    }
+
+    @Test func onlyTheIntendedTextCountsAsSelected() {
+        #expect(VoiceCommandInput.isExpected("이것", selected: "이것"))
+        #expect(!VoiceCommandInput.isExpected("이것", selected: "것입"))
+        #expect(!VoiceCommandInput.isExpected(" ", selected: "줄"))
+        #expect(!VoiceCommandInput.isExpected("이 것", selected: "이것"))
+        #expect(VoiceCommandInput.isExpected("다.\n끝", selected: "다.\n\n끝"))
+    }
 }
