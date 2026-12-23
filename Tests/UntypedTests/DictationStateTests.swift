@@ -176,3 +176,19 @@ func processingIgnoresEverything(event: TriggerEvent, destination: RecordingRout
     // 다음 녹음이 이미 시작됐다. 이전 녹음의 늦은 결과가 새 녹음의 미리보기를 덮으면 안 된다.
     #expect(!acceptsPreview(from: 2, current: 3, state: .holding(since: t0, route: .frontmost)))
 }
+
+// Esc. 듣는 중에만 녹음을 버린다. 이미 처리 중이면 입력을 되돌릴 수 없으므로 아무 일도 하지 않는다.
+
+@Test func escapeDiscardsOnlyWhileListening() {
+    let listening: [DictationState] = [.holding(since: t0, route: .frontmost), .toggled(route: .translate)]
+    for state in listening {
+        let (next, effect) = cancelRecording(state)
+        #expect(next == .processing)
+        #expect(effect == .discardCapture)
+    }
+    for state in [DictationState.idle, .processing] {
+        let (next, effect) = cancelRecording(state)
+        #expect(next == state)
+        #expect(effect == .none)
+    }
+}

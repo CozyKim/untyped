@@ -13,7 +13,7 @@ final class HotkeyMonitor {
     private var wantsMonitor = false
     private var launchObserver: (any NSObjectProtocol)?
     private var activationObserver: (any NSObjectProtocol)?
-    private var chordTap: ChordTapRegistration?
+    private var chordTap: KeyEventTap?
     private var chordTracker: ShortcutChordTracker?
     private var deliveryGeneration = UUID()
 
@@ -100,7 +100,9 @@ final class HotkeyMonitor {
         guard wantsMonitor, NSRunningApplication.current.isFinishedLaunching,
               !isInstalled, key.isValid else { return }
         if case .chord = key {
-            chordTap = ChordTapRegistration(owner: self)
+            chordTap = KeyEventTap(events: [.keyDown, .keyUp, .flagsChanged]) { [weak self] type, event in
+                self?.handleTap(type: type, event: event) ?? false
+            }
             if chordTap == nil {
                 onFailure("단축키를 등록하지 못했습니다. 접근성 권한을 허용한 뒤 설정을 다시 저장하세요.")
             }
@@ -138,12 +140,12 @@ final class HotkeyMonitor {
         onEvent(down ? .keyDown : .keyUp)
     }
 
-    fileprivate func handleTap(type: CGEventType, event: CGEvent) -> Bool {
+    private func handleTap(type: CGEventType, event: CGEvent) -> Bool {
         let input: ShortcutChordTracker.Input
         let modifiers: ShortcutModifiers
         let isOwnEvent: Bool
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = chordTap?.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            chordTap?.enable()
             guard case .chord(let chord) = key else { return false }
             // A release can occur during the disabled interval. Reconcile with
             // physical state so a missed event cannot leave the microphone on.
@@ -202,54 +204,5 @@ final class HotkeyMonitor {
         chordTap = nil
         if case .chord(let chord) = key { chordTracker = ShortcutChordTracker(chord: chord) }
         isDown = false
-    }
-}
-
-/// The callback context is kept alive exactly as long as its port. Its weak
-/// owner avoids a tap/monitor cycle; invalidation precedes context destruction.
-private final class ChordTapContext {
-    weak var owner: HotkeyMonitor?
-    init(owner: HotkeyMonitor) { self.owner = owner }
-}
-
-private final class ChordTapRegistration {
-    let tap: CFMachPort
-    private let source: CFRunLoopSource
-    private let context: ChordTapContext
-
-    @MainActor
-    init?(owner: HotkeyMonitor) {
-        let context = ChordTapContext(owner: owner)
-        let mask = (CGEventMask(1) << CGEventType.keyDown.rawValue)
-            | (CGEventMask(1) << CGEventType.keyUp.rawValue)
-            | (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap,
-            options: .defaultTap, eventsOfInterest: mask,
-            callback: { _, type, event, userInfo in
-                guard let userInfo else { return Unmanaged.passUnretained(event) }
-                // This port is attached exclusively to CFRunLoopGetMain().
-                let consume = MainActor.assumeIsolated {
-                    Unmanaged<ChordTapContext>.fromOpaque(userInfo).takeUnretainedValue()
-                        .owner?.handleTap(type: type, event: event) ?? false
-                }
-                return consume ? nil : Unmanaged.passUnretained(event)
-            },
-            userInfo: Unmanaged.passUnretained(context).toOpaque()
-        ) else { return nil }
-        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-            CFMachPortInvalidate(tap)
-            return nil
-        }
-        self.tap = tap
-        self.source = source
-        self.context = context
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-    }
-
-    deinit {
-        CFMachPortInvalidate(tap)
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
     }
 }

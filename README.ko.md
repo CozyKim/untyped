@@ -85,7 +85,7 @@ ad-hoc 서명은 빌드마다 designated requirement가 바뀌는데 macOS는 �
 | **짧게(250ms 미만)** 눌렀다 뗀다 | 토글 녹음 시작. 다시 누르면 종료 (설정에서 끌 수 있음) |
 | **앱으로 보내기 키** (선택, 두 번째 키) | 홀드/탭은 같고, 결과가 지정한 앱에 들어감: 그 앱으로 전환 → 붙여넣기 → 원래 앱 복귀. 그 앱이 꺼져 있으면 알림만 띄우고 녹음을 시작하지 않음 |
 
-듣는 동안 화면 아래에 파형 오버레이가 뜨고, 다듬는 동안 스피너로 바뀝니다. 2단계(Apple) 방식에서는 말하는 동안 지금까지 인식된 말이 파형 아래에 글자로 보입니다(마지막 두 줄) — 빠른 잠정 전사라 최종 결과와 다를 수 있고, 키를 떼면 사라지며 삽입·로그에는 쓰이지 않습니다. 1단계(LLM 오디오)와 외부 STT 방식은 중간 전사가 없어 아무것도 보이지 않습니다. 다듬은 결과 대신 원본이 들어가면 이유가 2.5초 표시됩니다 — 예: *다듬기 시간 초과 — 원본 삽입*.
+듣는 동안 화면 아래에 파형 오버레이가 뜨고, 다듬는 동안 스피너로 바뀝니다. 2단계(Apple) 방식에서는 말하는 동안 지금까지 인식된 말이 파형 아래에 글자로 보입니다(마지막 두 줄) — 빠른 잠정 전사라 최종 결과와 다를 수 있고, 키를 떼면 사라지며 삽입·로그에는 쓰이지 않습니다. 외부 STT 방식에서는 그 모델이 알아들은 글자가 보입니다([외부 STT](#external-stt) 참고). 1단계(LLM 오디오) 방식은 중간 전사가 없어 아무것도 보이지 않습니다. 듣는 중에 Esc를 누르면 녹음을 버리고 아무것도 넣지 않습니다. 이때 Esc는 앞 앱에 전달되지 않습니다. 다만 앞 앱이 보안 입력을 켜 두면 가로채지 못해 취소되지 않을 수 있습니다. 다듬은 결과 대신 원본이 들어가면 이유가 2.5초 표시됩니다 — 예: *다듬기 시간 초과 — 원본 삽입*.
 
 ### 음성으로 수정하고 보내기
 
@@ -167,10 +167,11 @@ LLM 오디오 방식에서는 음성 명령을 켜면 먼저 원문을 전사하
 | 음성 인식 모델 | `speech_model` | `""` | `external_stt`에서 쓸 모델 이름. 이 방식에서는 필수 |
 | 음성 인식 서버 주소 | `speech_base_url` | *(없음 = 다듬기 서버)* | `/audio/transcriptions` 앞까지의 주소(예: `http://127.0.0.1:8000/v1`) |
 | 음성 인식 API 키 | `speech_api_key` | `""` | 비우면 주소가 다듬기 서버와 같을 때만 다듬기 서버의 키를 씀. 다른 주소에는 키를 보내지 않음 |
+| 말하는 동안 인식한 글자 보기 | `speech_preview_enabled` | `true` | `external_stt`에서 말하는 동안 인식한 글자를 표시. 같은 녹음을 여러 번 보냄 |
 | 받아쓰기 기록 | `log_enabled` | `true` | [로그](#로그) 참고 |
 | 로그인할 때 자동으로 시작 | *(파일에 없음)* | 꺼짐 | macOS 로그인 항목(`SMAppService`). 상태는 시스템이 가지므로 시스템 설정 › 일반 › 로그인 항목에도 나타남 |
 
-<a name="external-stt"></a>외부 STT(`external_stt`): 녹음(16 kHz mono WAV)을 OpenAI 호환 `POST /audio/transcriptions`로 보내 전사하고, 그 뒤의 다듬기·번역·음성 명령은 Apple 전사와 똑같이 처리합니다. 언어는 한국어(`ko`)로 고정합니다. 이 API를 제공하는 로컬 서버(예: 전사 모델을 넣은 oMLX)와 클라우드 서비스에 연결할 수 있습니다. 외부 서버를 지정하면 녹음이 Mac 밖으로 전송됩니다. 대기 시간은 *다듬기 대기 시간* + 녹음 길이이고, 전사에 실패하면 Apple 전사로 대체하지 않고 아무것도 넣지 않으며 알림·로그에 이유를 남깁니다. 예열과 Keep Alive는 다듬기 모델에만 적용되므로, 서버가 전사 모델을 내려 둔 상태라면 첫 요청이 시간 초과될 수 있습니다.
+<a name="external-stt"></a>외부 STT(`external_stt`): 녹음(16 kHz mono WAV)을 OpenAI 호환 `POST /audio/transcriptions`로 보내 전사하고, 그 뒤의 다듬기·번역·음성 명령은 Apple 전사와 똑같이 처리합니다. 언어는 한국어(`ko`)로 고정합니다. 이 API를 제공하는 로컬 서버(예: 전사 모델을 넣은 oMLX)와 클라우드 서비스에 연결할 수 있습니다. 외부 서버를 지정하면 녹음이 Mac 밖으로 전송됩니다. 대기 시간은 *다듬기 대기 시간* + 녹음 길이이고, 전사에 실패하면 Apple 전사로 대체하지 않고 아무것도 넣지 않으며 알림·로그에 이유를 남깁니다. 말소리가 있었는지는 기기 내 Apple 인식기로 먼저 판단합니다. 외부 모델은 무음에서도 "네." 같은 말을 지어낼 수 있어서, 말소리가 없으면 보내지 않고 *말소리 없음*이라고 알립니다. Apple 한국어 모델이 없어 판단할 수 없으면 그대로 보내고, 말하는 동안의 글자는 보여주지 않습니다. 말하는 동안에는 새 말소리가 들리면 1초마다 처음부터 지금까지 쌓인 녹음을 보내 인식한 글자를 보여주고, 입력할 글은 키를 뗀 뒤 전체 녹음으로 다시 전사합니다. 서버가 끊긴 요청도 끝까지 처리하면, 키를 떼는 순간 미리보기 요청이 진행 중일 때 최종 전사가 그만큼 늦어질 수 있습니다. 예열과 Keep Alive는 다듬기 모델에만 적용되므로, 서버가 전사 모델을 내려 둔 상태라면 첫 요청이 시간 초과될 수 있습니다.
 
 시스템 프롬프트는 설정 창에서 직접 고치고 "기본값으로 되돌리기"로 복구합니다. few-shot 예시는 설정 창에서 볼 수만 있고 코드(`Sources/Untyped/Refine/RefinementPrompt.swift`)로 바꿉니다.
 </details>
@@ -259,12 +260,15 @@ Sources/Untyped/
               DictationLog.swift       dictation.log
   Input/      HotkeyKey.swift          단독 수식키 8개와 이벤트 판정
               HotkeyMonitor.swift      flagsChanged → TriggerEvent
+              KeyEventTap.swift        앞 앱보다 먼저 키를 받는 이벤트 탭
+              EscapeMonitor.swift      녹음 중 Esc로 취소
               AudioCapture.swift       AVAudioEngine → 오디오 스트림 + 레벨
               AudioLevel.swift         RMS
               SystemAudioMuter.swift   녹음 중 다른 앱 출력 음소거
   Transcribe/ Transcriber.swift        SpeechAnalyzer → String
               AudioRecorder.swift      PCM 버퍼 → WAV 바이트 (`llm_audio`·`external_stt`용)
               ExternalTranscriber.swift   WAV 바이트 → OpenAI 호환 전사 API → String
+              ExternalRecording.swift  외부 STT용 녹음 — 말소리 판단과 말하는 동안의 미리보기
   Refine/     TextRefiner.swift        protocol, 폴백 정책, 타임아웃
               LLMHealth.swift          origin/health 해석 — 모델이 올라와 있으면 예열 생략
               KeepAlive.swift          간격 선택지 + 모델을 주기적으로 건드려 유휴 TTL을 새로 시작하는 루프

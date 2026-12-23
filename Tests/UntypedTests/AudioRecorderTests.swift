@@ -109,3 +109,16 @@ private func readLE16(_ data: Data, at offset: Int) -> UInt16 {
     // 이전 녹음의 샘플이 남아 있지 않다.
     #expect(wav[44...] == Data([9, 0]))
 }
+
+/// 말하는 동안에도 처음부터 지금까지의 녹음을 꺼내 볼 수 있고, 꺼내도 녹음은 그대로 쌓인다.
+@Test func snapshotHoldsEverythingSoFarWithoutConsumingIt() async {
+    let recorder = AudioRecorder()
+    #expect(await recorder.snapshot().isEmpty)
+    await recorder.append(int16PCMBuffer([1, 2]))
+    #expect(await recorder.snapshot()[44...] == Data([1, 0, 2, 0]))
+    await recorder.append(int16PCMBuffer([3]))
+    let wav = await recorder.snapshot()
+    #expect(wav[44...] == Data([1, 0, 2, 0, 3, 0]))
+    #expect(readLE32(wav, at: 40) == 6)
+    #expect(await recorder.finish() == wav)
+}

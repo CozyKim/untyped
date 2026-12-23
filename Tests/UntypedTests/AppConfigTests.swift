@@ -29,7 +29,7 @@ private func temporaryFileURL() -> URL {
         "base_url", "model", "api_key", "hotkey", "toggle_enabled", "voice_commands_enabled", "voice_command_rules", "include_examples",
         "max_tokens", "log_enabled", "refine_timeout_seconds",
         "press_return", "target_app_press_return", "press_return_on_fallback",
-        "transcription_backend", "speech_model", "speech_api_key", "warm_up_enabled", "keep_alive_enabled", "keep_alive_interval_minutes",
+        "transcription_backend", "speech_model", "speech_api_key", "speech_preview_enabled", "warm_up_enabled", "keep_alive_enabled", "keep_alive_interval_minutes",
     ])
     #expect(object["base_url"] as? String == "http://localhost:11434/v1")
     #expect(object["hotkey"] as? String == "right_command")
@@ -369,24 +369,27 @@ private let sampleWithTargetApp: AppConfig = {
     custom.speechBaseURL = URL(string: "https://speech.example.com/v1")
     custom.speechModel = "asr"
     custom.speechAPIKey = "sk-speech"
+    custom.speechPreviewEnabled = false
     let data = try JSONEncoder().encode(custom)
     let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     #expect(object["transcription_backend"] as? String == "external_stt")
     #expect(object["speech_base_url"] as? String == "https://speech.example.com/v1")
     #expect(object["speech_model"] as? String == "asr")
     #expect(object["speech_api_key"] as? String == "sk-speech")
+    #expect(object["speech_preview_enabled"] as? Bool == false)
     #expect(try JSONDecoder().decode(AppConfig.self, from: data) == custom)
     #expect(TranscriptionBackend.externalSTT.refinesText)
 }
 
 @Test func missingOrBrokenSpeechSettingsKeepTheRestOfTheFile() throws {
-    for extra in ["", #","speech_base_url":"","speech_model":3,"speech_api_key":null"#] {
+    for extra in ["", #","speech_base_url":"","speech_model":3,"speech_api_key":null,"speech_preview_enabled":"x""#] {
         let json = #"{"api_key":"sk-keep","base_url":"http://127.0.0.1:8081/v1","model":"m"\#(extra)}"#
         let decoded = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
         #expect(decoded.apiKey == "sk-keep")
         #expect(decoded.speechBaseURL == nil)
         #expect(decoded.speechModel == "")
         #expect(decoded.speechAPIKey == "")
+        #expect(decoded.speechPreviewEnabled)
     }
 }
 
