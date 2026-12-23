@@ -42,10 +42,11 @@ private final class Field {
             self.writes += 1
             self.value = (expected as NSString).replacingCharacters(in: range, with: replacement)
             return .completed
-        }, postReturn: { Issue.record("수정 중 Enter 금지"); return true }, selection: selection, writeSelection: { replacement, _ in
+        }, postReturn: { Issue.record("수정 중 Enter 금지"); return true }, selection: selection, writeSelection: { replacement, after in
             // 화면에서 선택된 자리에 붙는다. 앱이 알려 준 위치와는 상관없다.
             self.writes += 1
             self.value = (self.value as NSString).replacingCharacters(in: self.actual, with: replacement)
+            #expect(self.value == after)
             return .completed
         })
     }

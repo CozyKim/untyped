@@ -235,6 +235,7 @@ enum TextInserter {
                 guard pasteboard.changeCount == ownedCount else { return report(.clipboardChanged) }
                 if focus == true, exactlyMatches(targetValue(), expectedReplacement.after), hasFocus() == true {
                     guard pasteboard.changeCount == ownedCount else { return report(.clipboardChanged) }
+                    restore(savedItems, to: pasteboard, ifOwned: ownedCount)
                     return report(.inserted)
                 }
                 // 문단 편집기나 한 줄 입력창은 붙여넣은 줄바꿈을 다르게 바꾼다. 정확한 값이 늦게 보고될 수 있어 잠시 더
@@ -243,7 +244,10 @@ enum TextInserter {
                    matchesIgnoringWhitespace(value, expectedReplacement.after) {
                     let since = alteredSince ?? .now
                     alteredSince = since
-                    if ContinuousClock.now - since >= alteredTextGrace { return report(.inserted) }
+                    if ContinuousClock.now - since >= alteredTextGrace {
+                        restore(savedItems, to: pasteboard, ifOwned: ownedCount)
+                        return report(.inserted)
+                    }
                 } else {
                     alteredSince = nil
                 }

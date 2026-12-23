@@ -133,4 +133,19 @@ struct PartialPasteTests {
         #expect(result == .unconfirmed)
         #expect(board.string(forType: .string) == "내일 봐요")
     }
+
+    /// 결과를 확인한 직후 조회가 한 번 실패해도 클립보드는 돌아온다.
+    @Test func confirmedEditRestoresTheClipboardWithoutReadingAgain() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("clipboard", forType: .string)
+        var values: [String?] = ["내일", "오늘"]
+        let result = await TextInserter.insert(
+            "오늘", into: board, timeout: .milliseconds(100),
+            expectedReplacement: (before: "내일", after: "오늘"),
+            targetValue: { values.isEmpty ? nil : values.removeFirst() }, paste: { true }
+        )
+        #expect(result == .inserted)
+        #expect(board.string(forType: .string) == "clipboard")
+    }
 }

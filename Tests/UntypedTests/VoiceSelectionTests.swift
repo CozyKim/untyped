@@ -93,4 +93,12 @@ struct VoiceSelectionTests {
         #expect(selection.range == NSRange(location: 2, length: 3))
         #expect(selection.leading == " " && selection.trailing == " ")
     }
+
+    /// 줄바꿈 개수만 달리 알려 준 선택에서는 결과가 지금 글과 같을 수 있다. 붙여넣으면 끝났는지 알 수 없다.
+    @Test func resultEqualToTheFieldIsReportedAsUnchanged() throws {
+        let selection = try VoiceSelection(text: "나\n다", range: NSRange(location: 0, length: 3), reported: "나\n\n다")
+        #expect(throws: VoiceEditPlan.Failure.unchanged) {
+            try VoiceEditPlan.replacing(selection, with: #"{"replacement":"나\n다"}"#)
+        }
+    }
 }

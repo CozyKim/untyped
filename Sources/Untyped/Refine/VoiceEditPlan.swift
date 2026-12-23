@@ -54,13 +54,13 @@ struct VoiceEditPlan {
         let answer = try JSONDecoder().decode(Response.self, from: Data(json.utf8)).replacement
         let replacement = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !replacement.isEmpty || answer.isEmpty else { throw Failure.blankReplacement }
-        // 같은 글을 붙여넣으면 앱이 ⌘V를 처리하기 전에 결과 확인이 끝나 클립보드가 복원되고, 이전 클립보드
-        // 내용이 선택한 자리에 들어갈 수 있다.
-        guard replacement != selection.selected else { throw Failure.unchanged }
+        let result = (selection.text as NSString).replacingCharacters(in: selection.range, with: replacement)
+        // 붙여넣어도 입력창이 그대로면 앱이 ⌘V를 처리했는지 알 수 없어 클립보드를 안전하게 되돌릴 수 없다.
+        guard replacement != selection.selected, result != selection.text else { throw Failure.unchanged }
         return Self(
             original: selection.text,
             patches: [Patch(range: selection.range, replacement: replacement)],
-            result: (selection.text as NSString).replacingCharacters(in: selection.range, with: replacement),
+            result: result,
             selection: selection
         )
     }
