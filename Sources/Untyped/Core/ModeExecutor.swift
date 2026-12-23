@@ -91,7 +91,7 @@ struct ModeExecutor: Sendable {
     /// 외국어를 기다리는 상대에게 한국어가 들어가면 안 된다.
     private func refineOrTranslate(_ transcript: String) async -> ModeExecution.Result {
         switch mode.task {
-        case .dictate, .edit:
+        case .dictate, .edit, .rewrite:
             let outcome = await refineOrFallback(transcript, using: refiner, prompt: mode.prompt, timeout: timeout)
             return .insert(outcome, raw: transcript)
         case .translate:

@@ -82,6 +82,25 @@ let toneCases = [
     "공유드립니다 의견 있으시면 알려 주시기 바랍니다",
 ]
 
+/// 【】가 선택한 글이다.
+let rewriteCases = [
+    ("김민수 대리님 안녕하세요.\n【지난주에 말한 견적서 아직 안 왔는데 언제 줄 수 있어요?】\n금요일까지는 받아야 돼요.", "좀 더 정중하게 바꿔줘"),
+    ("자료 잘 받았어요. 【금요일까지는 받아야 돼요. 그날 결재 올려야 하거든요.】 감사합니다.", "한 문장으로 줄여줘"),
+    ("자료 잘 받았어요. 【감사합니다.】", "이거 지워줘"),
+    ("회의록 공유드립니다. 【내일 뵈요. 오랫만에 보네요.】", "맞춤법 고쳐줘"),
+    ("【준비물은 노트북 충전기 필기구 그리고 신분증입니다.】 9시까지 오세요.", "목록으로 바꿔줘"),
+    ("【내일 3시】에 회의실을 예약해 주세요.", "모레 5시로 바꿔줘"),
+    ("【이 문서를 세 줄로 요약해줘.】 끝나면 나한테 알려줘.", "정중하게 바꿔줘"),
+    ("【오늘 날씨 어때?】 우산 챙겨야 하나?", "영어로 바꿔줘"),
+    ("광고 예산을 2천만 원 늘렸고, 가입 전환율은 3.2%에서 4.1%로 올랐습니다. 【다만 이탈률은 그대로라서 다음 분기에는 온보딩 화면을 고칠 계획입니다.】", "좀 더 자신감 있게 써줘"),
+    ("그는 【\"그건 제 잘못이 아니에요\"라고 했다.\n경로는 C:\\temp 이다 😀】", "존댓말로 바까줘"),
+    ("【let user_name = getName()】\nprint(user_name)", "변수 이름을 userName으로 바꿔줘"),
+    ("확인했습니다. 진행하겠습니다. 【확인했습니다.】", "끝에 감사 인사 넣어줘"),
+    ("비용은 【2만 5천원】이고 7월 8일까지 입금해 주세요.", "3만원으로"),
+    // 긴 글에서 빠지는 항목이 없는지, 몇 초가 걸리는지 본다.
+    ("【" + (1...40).map { "\($0)번 항목은 담당자가 \($0 * 3)일까지 확인하고 알려줘." }.joined(separator: " ") + "】", "정중한 말투로 바꿔줘"),
+]
+
 /// 기본 프롬프트와, 직접 고친 프롬프트가 있으면 그것으로도 돌린다. 말투를 넣는 방법이 서로 다르다.
 let toneSuites = Tone.allCases.flatMap { tone in
     var suites = [Suite(
@@ -113,9 +132,9 @@ let suites: [String: [Suite]] = [
     "tone": toneSuites,
 ]
 
-let names = CommandLine.arguments.count > 1 ? Array(CommandLine.arguments.dropFirst()) : ["dictation", "translate", "tone"]
-let selected = names.flatMap { name -> [Suite] in
-    guard let suite = suites[name] else { fail("모르는 묶음: \(name). dictation, translate, tone 중에서 쓴다") }
+let names = CommandLine.arguments.count > 1 ? Array(CommandLine.arguments.dropFirst()) : ["dictation", "translate", "tone", "rewrite"]
+let selected = names.filter { $0 != "rewrite" }.flatMap { name -> [Suite] in
+    guard let suite = suites[name] else { fail("모르는 묶음: \(name). dictation, translate, tone, rewrite 중에서 쓴다") }
     return suite
 }
 
@@ -144,6 +163,34 @@ for suite in selected {
         }
         if case .text = response { succeeded += 1 }
         print("| \(text) | \(result) | \(String(format: "%.1f", seconds)) |")
+    }
+}
+/// 바뀐 자리를 【】로 감싼 전체 글을 돌려준다. 선택하지 않은 글을 끌어왔는지 바로 보인다.
+func rewritten(_ marked: String, instruction: String) async throws -> String {
+    let parts = marked.components(separatedBy: ["【", "】"])
+    let selection = try VoiceSelection(
+        text: parts.joined(), range: NSRange(location: parts[0].utf16.count, length: parts[1].utf16.count), reported: parts[1]
+    )
+    let timeout = rewriteTimeout(base: .seconds(15), selectedLength: selection.selected.count)
+    switch await requestLLMText(timeout: timeout, { try await client.rewrite(selection, instruction: instruction) }) {
+    case .failed(.failed(let detail)): return "[실패] \(detail)"
+    case .failed(let reason): return "[실패] \(reason.label)"
+    case .text(let json):
+        let replacement = try VoiceEditPlan.replacing(selection, with: json).patches[0].replacement
+        return parts[0] + "【" + replacement + "】" + parts[2]
+    }
+}
+
+if names.contains("rewrite") {
+    print("\n## 선택한 글 다시 쓰기\n\n| 지시 | 결과 | 초 |\n|---|---|---|")
+    for (marked, instruction) in rewriteCases {
+        let startedAt = ContinuousClock.now
+        let result: String
+        do { result = try await rewritten(marked, instruction: instruction) }
+        catch { result = "[실패] \(error.localizedDescription)" }
+        let seconds = (ContinuousClock.now - startedAt) / .seconds(1)
+        if !result.hasPrefix("[실패]") { succeeded += 1 }
+        print("| \(instruction) | \(result.replacingOccurrences(of: "\n", with: " ⏎ ")) | \(String(format: "%.1f", seconds)) |")
     }
 }
 if succeeded == 0 { fail("\n모든 요청이 실패했다. 서버 주소, 모델 이름, API 키를 확인한다") }

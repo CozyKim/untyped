@@ -22,9 +22,12 @@ struct RecordingContext: Equatable, Sendable {
     let route: RecordingRoute
     /// 결과가 들어갈 앱. 앱으로 보내기는 지금 보고 있는 앱이 아니라 대상 앱이다.
     let appBundleID: String?
+    /// 입력창에 선택한 글이 있는지. AI 수정 키만 본다.
+    let hasSelection: Bool
 
-    init(route: RecordingRoute, frontmostAppID: String?, targetAppID: String?) {
+    init(route: RecordingRoute, frontmostAppID: String?, targetAppID: String?, hasSelection: Bool = false) {
         self.route = route
+        self.hasSelection = hasSelection
         appBundleID = switch route.destination {
         case .frontmost: frontmostAppID
         case .targetApp: targetAppID
@@ -61,11 +64,13 @@ struct RecordingMode: Equatable, Sendable {
         /// tone이 nil이면 지금까지의 받아쓰기 그대로다.
         case dictate(tone: Tone?)
         case edit
+        /// 선택한 글만 지시대로 다시 쓴다.
+        case rewrite
         case translate(TranslationTarget)
     }
 
     let task: Task
-    /// 받아쓰기·번역 요청과 예열에 쓴다. 수정 요청의 프롬프트는 VoiceEditPrompt가 만든다.
+    /// 받아쓰기·번역 요청과 예열에 쓴다. 수정 요청의 프롬프트는 VoiceEditPrompt와 RewritePrompt가 만든다.
     let prompt: PromptSpec
     /// nil이면 음성 명령을 인식하지 않는다.
     let commandRules: VoiceCommandRules?
@@ -76,12 +81,13 @@ struct RecordingMode: Equatable, Sendable {
         switch task {
         case .dictate(let tone): tone?.displayName
         case .edit: "AI 수정"
+        case .rewrite: "AI 수정 · 선택한 글"
         case .translate(let target): "번역 → \(target.displayName)"
         }
     }
 
     /// 명령을 받을 수 있어 입력창을 기억해야 하는지. 번역은 명령을 받지 않으므로 입력창을 읽지 않는다.
-    var acceptsCommands: Bool { task == .edit || commandRules != nil }
+    var acceptsCommands: Bool { task == .edit || task == .rewrite || commandRules != nil }
 
     /// 다듬지 않은 전사문이 먼저 필요한지. 명령을 가려낼 때와, 번역이 실패해도 원문을 로그에 남길 때다.
     var needsRawTranscript: Bool {
@@ -93,7 +99,7 @@ struct RecordingMode: Equatable, Sendable {
     var requiresLLM: Bool {
         switch task {
         case .dictate: false
-        case .edit, .translate: true
+        case .edit, .rewrite, .translate: true
         }
     }
 
@@ -102,6 +108,8 @@ struct RecordingMode: Equatable, Sendable {
         case .edit:
             // 전용 키에서는 '보내'도 수정 지시의 본문이다. 음성 명령 설정과 독립이다.
             return .edit(text)
+        case .rewrite:
+            return .rewrite(text)
         case .dictate:
             return commandRules.flatMap { VoiceCommand.parse(text, rules: $0) }
         case .translate:
@@ -119,7 +127,7 @@ enum ModeResolver {
             dictation(for: context, settings: settings, commandRules: nil, permitsAutomaticReturn: false)
         case .edit:
             RecordingMode(
-                task: .edit, prompt: settings.dictationPrompt,
+                task: context.hasSelection ? .rewrite : .edit, prompt: settings.dictationPrompt,
                 commandRules: nil, permitsAutomaticReturn: false
             )
         case .translate:

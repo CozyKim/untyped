@@ -14,6 +14,8 @@ struct VoiceEditPlan {
 
     enum Failure: Error, Equatable, LocalizedError {
         case emptyAnchor, missingAnchor, ambiguousAnchor, overlappingEdits, invalidBoundary
+        /// 선택한 글을 다시 쓸 때만 생긴다.
+        case unreadableSelection, blankSelection, containsAttachment, blankReplacement, unchanged
 
         var errorDescription: String? {
             switch self {
@@ -22,6 +24,11 @@ struct VoiceEditPlan {
             case .ambiguousAnchor: "같은 문구가 여러 곳에 있음 — 주변 문장을 포함해 다시 지시해주세요"
             case .overlappingEdits: "수정 범위가 겹침 — 원문 유지"
             case .invalidBoundary: "수정 범위가 글자 경계를 나눔 — 원문 유지"
+            case .unreadableSelection: "선택한 글을 정확히 읽을 수 없음 — 원문 유지"
+            case .blankSelection: "선택한 부분에 글이 없음 — 원문 유지"
+            case .containsAttachment: "선택한 부분에 이미지나 첨부가 있음 — 원문 유지"
+            case .blankReplacement: "바꿀 글이 비어 있음 — 원문 유지"
+            case .unchanged: "바뀐 내용 없음 — 원문 유지"
             }
         }
     }
@@ -30,11 +37,32 @@ struct VoiceEditPlan {
     /// 원문 기준, 뒤에서부터 적용할 최소 범위들.
     let patches: [Patch]
     let result: String
+    /// 선택한 글을 바꾸는 계획이면 그 선택. 이때는 범위를 새로 선택하지 않고 화면의 선택에 붙여넣는다.
+    let selection: VoiceSelection?
 
-    private init(original: String, patches: [Patch], result: String) {
+    private init(original: String, patches: [Patch], result: String, selection: VoiceSelection? = nil) {
+        self.selection = selection
         self.original = original
         self.patches = patches
         self.result = result
+    }
+
+    /// 선택한 글을 통째로 바꾼다. replacement가 빈 문자열이면 삭제이고, 없으면 해석 실패다. 공백만 온 응답은
+    /// 지우라는 뜻인지 알 수 없어 거부한다.
+    static func replacing(_ selection: VoiceSelection, with json: String) throws -> Self {
+        struct Response: Decodable { let replacement: String }
+        let answer = try JSONDecoder().decode(Response.self, from: Data(json.utf8)).replacement
+        let replacement = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !replacement.isEmpty || answer.isEmpty else { throw Failure.blankReplacement }
+        let result = (selection.text as NSString).replacingCharacters(in: selection.range, with: replacement)
+        // 붙여넣어도 입력창이 그대로면 앱이 ⌘V를 처리했는지 알 수 없어 클립보드를 안전하게 되돌릴 수 없다.
+        guard replacement != selection.selected, result != selection.text else { throw Failure.unchanged }
+        return Self(
+            original: selection.text,
+            patches: [Patch(range: selection.range, replacement: replacement)],
+            result: result,
+            selection: selection
+        )
     }
 
     static func decode(_ json: String, original: String) throws -> Self {

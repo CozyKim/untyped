@@ -18,6 +18,8 @@ enum TextInserter {
     static let focusTimeout: Duration = .seconds(3)
     /// 수신 검증이 아닌 이벤트 처리 여유. 다음 전송이 클립보드를 즉시 덮어쓰지 않게 한다.
     static let pasteSettleDelay: Duration = .milliseconds(200)
+    /// 공백만 다르게 들어간 글을 받아들이기 전에 정확한 값을 기다리는 시간.
+    private static let alteredTextGrace: Duration = .milliseconds(300)
     @MainActor private static var busy = false
 
     static var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
@@ -118,7 +120,7 @@ enum TextInserter {
     }
 
     /// 일반 삽입은 게시 전 실패에만 원래 클립보드를 복원하고 게시 뒤에는 새 문자열을 남긴다.
-    /// expectedReplacement가 있는 부분 수정만 정확한 결과를 확인한 뒤 복원한다. 자동 재전송은 없다.
+    /// expectedReplacement가 있는 수정만 앱이 붙여넣기를 끝낸 것을 확인한 뒤 복원한다. 자동 재전송은 없다.
     @MainActor
     @discardableResult
     static func insert(
@@ -216,7 +218,16 @@ enum TextInserter {
         // 부분 수정은 다음 패치의 UTF-16 범위와 클립보드 복원에 정확한 결과가 필요하다.
         // 이 분기는 expectedReplacement를 명시한 편집 경로에서만 실행한다.
         if let expectedReplacement {
+            // 결과가 기대와 달라도 앱이 클립보드를 더 읽지 않으면 돌려놓는다. 삭제는 Backspace만 보냈고, 입력값이
+            // 달라졌으면 붙여넣기는 이미 처리됐다. 입력값이 그대로면 ⌘V가 늦게 처리될 수 있어 새 문자열을 남긴다.
+            defer {
+                let value = targetValue()
+                if text.isEmpty || (value != nil && !exactlyMatches(value, expectedReplacement.before)) {
+                    restore(savedItems, to: pasteboard, ifOwned: ownedCount)
+                }
+            }
             let deadline = ContinuousClock.now + timeout
+            var alteredSince: ContinuousClock.Instant?
             while true {
                 guard !Task.isCancelled else { return report(.cancelled) }
                 let focus = hasFocus()
@@ -226,6 +237,19 @@ enum TextInserter {
                     guard pasteboard.changeCount == ownedCount else { return report(.clipboardChanged) }
                     restore(savedItems, to: pasteboard, ifOwned: ownedCount)
                     return report(.inserted)
+                }
+                // 문단 편집기나 한 줄 입력창은 붙여넣은 줄바꿈을 다르게 바꾼다. 정확한 값이 늦게 보고될 수 있어 잠시 더
+                // 본다. 바꾸기 전 값과 같으면 아직 붙여넣지 않은 것이다.
+                if focus == true, let value = targetValue(), !exactlyMatches(value, expectedReplacement.before),
+                   matchesIgnoringWhitespace(value, expectedReplacement.after) {
+                    let since = alteredSince ?? .now
+                    alteredSince = since
+                    if ContinuousClock.now - since >= alteredTextGrace {
+                        restore(savedItems, to: pasteboard, ifOwned: ownedCount)
+                        return report(.inserted)
+                    }
+                } else {
+                    alteredSince = nil
                 }
                 guard ContinuousClock.now < deadline else { return report(.unconfirmed) }
                 do { try await Task.sleep(for: .milliseconds(10)) }
@@ -252,6 +276,12 @@ enum TextInserter {
     static func exactlyMatches(_ actual: String?, _ expected: String) -> Bool {
         guard let actual else { return false }
         return actual.utf16.elementsEqual(expected.utf16)
+    }
+
+    /// 공백과 줄바꿈의 종류나 개수만 다른지.
+    static func matchesIgnoringWhitespace(_ actual: String?, _ expected: String) -> Bool {
+        guard let actual else { return false }
+        return actual.filter { !$0.isWhitespace } == expected.filter { !$0.isWhitespace }
     }
 
     static func postReplacement(deleting: Bool) -> Bool {

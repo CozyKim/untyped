@@ -148,4 +148,47 @@ struct VoiceCommandInputTests {
         #expect(writes == 1)
         #expect(value == "내일 회의. 발표는 이 과장. 직접 편집")
     }
+
+    @Test func selectionIsAbsentOnlyWhenTheAppSaysSo() {
+        let range = NSRange(location: 2, length: 3)
+        let selected = VoiceCommandInput.selection(range: .value(range), text: .value("가나다"))
+        #expect(selected?.range == range && selected?.text == "가나다")
+        #expect(VoiceCommandInput.selection(range: .value(range), text: .failed)?.range == range)
+        #expect(VoiceCommandInput.selection(range: .value(NSRange(location: 2, length: 0)), text: .value("")) == nil)
+        #expect(VoiceCommandInput.selection(range: .absent, text: .absent) == nil)
+        #expect(VoiceCommandInput.selection(range: .failed, text: .value("")) == nil)
+    }
+
+    /// 읽지 못한 선택을 없는 것으로 보면 지시가 입력창 전체에 적용된다. 위치만 읽지 못했으면 글로 찾는다.
+    @Test func selectionThatCannotBeReadIsRejectedLater() throws {
+        let known = try #require(VoiceCommandInput.selection(range: .failed, text: .value(" 나")))
+        #expect(try VoiceSelection(text: "가 나", range: known.range, reported: known.text).range == NSRange(location: 2, length: 1))
+        for (range, text) in [
+            (VoiceCommandInput.Read<NSRange>.failed, VoiceCommandInput.Read<String>.value("없는 글")),
+            (.failed, .failed), (.failed, .absent), (.absent, .value("없는 글")),
+        ] {
+            let selection = try #require(VoiceCommandInput.selection(range: range, text: text))
+            #expect(throws: VoiceEditPlan.Failure.unreadableSelection) {
+                try VoiceSelection(text: "가나다", range: selection.range, reported: selection.text)
+            }
+        }
+    }
+
+    /// 마지막 수정 뒤에는 줄바꿈이 달라져도 된다. 뒤에 수정이 더 있으면 위치가 밀리므로 멈춘다.
+    @Test func changedLineBreaksAreAcceptedOnlyAfterTheLastPatch() async throws {
+        for (edits, expected) in [
+            (#"{"edits":[{"old":"나","new":"라\n마"}]}"#, VoiceCommandInput.Result.completed),
+            (#"{"edits":[{"old":"가","new":"바"},{"old":"나","new":"라\n마"}]}"#, .unconfirmed),
+        ] {
+            var value: String? = "가. 나. 다."
+            var writes = 0
+            let input = VoiceCommandInput(text: value, isCurrent: { true }, read: { value }, writeRange: { range, replacement, before in
+                writes += 1
+                value = (before as NSString).replacingCharacters(in: range, with: replacement).replacingOccurrences(of: "\n", with: "\n\n")
+                return .completed
+            }, postReturn: { false })
+            #expect(await input.apply(try VoiceEditPlan.decode(edits, original: "가. 나. 다.")) == expected)
+            #expect(writes == 1)
+        }
+    }
 }

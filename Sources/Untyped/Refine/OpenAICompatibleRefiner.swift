@@ -17,6 +17,12 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
         let messages: [Message]
         let temperature: Double
         let max_tokens: Int
+        /// nil이면 본문에 나오지 않는다. 다시 쓰기 요청만 채운다.
+        let chat_template_kwargs: TemplateOptions?
+    }
+
+    private struct TemplateOptions: Encodable {
+        let enable_thinking: Bool
     }
 
     private struct Response: Decodable {
@@ -82,7 +88,7 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
     }
 
     private func chatCompletionsRequest<Message: Encodable>(
-        messages: [Message], maxTokens: Int
+        messages: [Message], maxTokens: Int, templateOptions: TemplateOptions? = nil
     ) throws -> URLRequest {
         var request = URLRequest(url: baseURL.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"
@@ -92,7 +98,10 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
         }
         // temperature 0으로 고정한다. 프롬프트가 정해지면 모델의 출력 변동이 없다.
         request.httpBody = try JSONEncoder().encode(
-            Request(model: model, messages: messages, temperature: 0, max_tokens: maxTokens)
+            Request(
+                model: model, messages: messages, temperature: 0, max_tokens: maxTokens,
+                chat_template_kwargs: templateOptions
+            )
         )
         return request
     }
@@ -109,6 +118,21 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
         // '여러 곳에 일치함' 같은 구체적인 안내를 사용자에게 전달한다.
         _ = try JSONDecoder().decode(VoiceEditPlan.Response.self, from: Data(json.utf8))
         return json
+    }
+
+    /// 선택한 글을 다시 쓴다. 응답은 `VoiceEditPlan.replacing`이 해석한다.
+    ///
+    /// 모델이 답하기 전에 길게 생각하면 400자를 고치는 데 10초가 넘게 걸려 생각을 끈다. 이 필드를 모르는 서버는
+    /// 요청을 400이나 422로 거부할 수 있으므로 그때만 빼고 한 번 더 보낸다.
+    func rewrite(_ selection: VoiceSelection, instruction: String) async throws -> String {
+        let messages = RewritePrompt.messages(for: selection, instruction: instruction)
+        do {
+            return try await completionText(for: chatCompletionsRequest(
+                messages: messages, maxTokens: maxTokens, templateOptions: TemplateOptions(enable_thinking: false)
+            ))
+        } catch RefinerError.badStatus(let code) where code == 400 || code == 422 {
+            return try await completionText(for: chatCompletionsRequest(messages: messages, maxTokens: maxTokens))
+        }
     }
 
     func transcribe(wav: Data) async throws -> String {
