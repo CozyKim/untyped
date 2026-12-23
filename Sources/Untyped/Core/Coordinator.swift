@@ -33,8 +33,8 @@ final class Coordinator {
     /// 녹음을 받는 쪽. 설정의 전사 방식에 따라 둘 중 하나만 있다.
     private var transcriber: Transcriber?
     private var recorder: AudioRecorder?
-    /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)는 싱크가 같아 어느 싱크가
-    /// 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
+    /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)와 녹음을 보내는 두 경로(LLM 오디오·
+    /// 외부 STT)는 각각 싱크가 같아 어느 싱크가 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
     private var captureBackend: TranscriptionBackend = .apple
     /// 이번 녹음을 시작할 때의 프롬프트·앱별 말투·명령 규칙과 그것으로 정한 처리 방식. 녹음 중 저장한 프롬프트와
     /// 규칙은 다음 녹음부터 적용된다. 서버·모델·제한 시간·Return은 여기 없고 녹음을 마친 뒤 config에서 읽는다.
@@ -258,9 +258,11 @@ final class Coordinator {
     /// 키를 이어받을 때도 부른다. 그때는 captureSettings를 새로 찍지 않아 처음 녹음의 설정을 유지한다.
     private func configureCaptureIntent(_ route: RecordingRoute) {
         captureRecipient = KeyboardRecipient.current()
+        // AI 수정은 선택한 글이 있는지에 따라 할 일이 달라지므로 입력창을 먼저 읽는다.
+        let editInput = route == .edit ? VoiceCommandInput.capture(readsSelection: true) : nil
         let context = RecordingContext(
             route: route, frontmostAppID: captureRecipient?.bundleID,
-            targetAppID: config.targetAppBundleID
+            targetAppID: config.targetAppBundleID, hasSelection: editInput?.selection != nil
         )
         captureMode = ModeResolver.resolve(context: context, settings: captureSettings)
         commandInput = nil
@@ -269,7 +271,7 @@ final class Coordinator {
         commandTarget = nil
         if captureMode.acceptsCommands {
             commandOrigin = NSWorkspace.shared.frontmostApplication
-            let originInput = VoiceCommandInput.capture()
+            let originInput = route == .edit ? editInput : VoiceCommandInput.capture()
             commandOriginHasFocus = originInput?.isCurrent ?? VoiceCommandInput.captureFocus()
             if route.destination == .targetApp {
                 commandTarget = config.targetAppBundleID.flatMap { TargetApp.runningApplication(bundleID: $0) }
@@ -296,7 +298,7 @@ final class Coordinator {
             let format: AVAudioFormat
             switch backend {
             case .apple, .appleOnly: format = try await Transcriber.targetAudioFormat()
-            case .llmAudio: format = AudioRecorder.format
+            case .llmAudio, .externalSTT: format = AudioRecorder.format
             }
             let newCapture = AudioCapture(targetFormat: format) { [weak self] value in
                 Task { @MainActor in
@@ -308,12 +310,12 @@ final class Coordinator {
             switch backend {
             case .apple, .appleOnly:
                 let newTranscriber = Transcriber()
-                // 미리보기는 이 경로에만 있다 — 1단계(LLM 오디오)는 Apple STT를 쓰지 않아 중간 결과가 없다.
+                // 미리보기는 이 경로에만 있다 — LLM 오디오와 외부 STT는 녹음을 마친 뒤 통째로 보내 중간 결과가 없다.
                 try await newTranscriber.begin(inputSequence: stream) { [weak self] text in
                     Task { @MainActor in self?.showPreview(text, from: session) }
                 }
                 transcriber = newTranscriber
-            case .llmAudio:
+            case .llmAudio, .externalSTT:
                 let newRecorder = AudioRecorder()
                 await newRecorder.begin(inputSequence: stream)
                 recorder = newRecorder
@@ -358,7 +360,10 @@ final class Coordinator {
         // 삽입 중에 설정이 교체돼도 로그는 실제로 다듬기를 시도한 서버를 가리켜야 한다.
         let refiner = refiner
         let baseURL = config.baseURL
+        let speechServer = config.speechServer
         let base: Duration = .seconds(config.refineTimeoutSeconds)
+        // 오디오를 듣고 써내는 일이라 LLM 오디오와 같은 만큼 기다린다. 시간이 지나면 넣을 원본이 없다.
+        let speechTimeout = audioRefineTimeout(for: recorded, base: base)
         let timeout: Duration
         let execution: ModeExecution
         if let transcriber {
@@ -374,10 +379,14 @@ final class Coordinator {
         } else if let recorder {
             let wav = await recorder.finish()
             guard !wav.isEmpty else { reset(); return }
-            timeout = audioRefineTimeout(for: recorded, base: base)
-            execution = await ModeExecutor(
-                mode: mode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
-            ).run(wav: wav)
+            let isExternalSTT = captureBackend == .externalSTT
+            timeout = isExternalSTT ? refineTimeout(for: recorded, base: base) : audioRefineTimeout(for: recorded, base: base)
+            let executor = ModeExecutor(mode: mode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout)
+            execution = isExternalSTT
+                ? await executor.run(
+                    wav: wav, speech: ExternalTranscriber(server: speechServer), speechTimeout: speechTimeout
+                )
+                : await executor.run(wav: wav)
         } else {
             reset()
             return
@@ -389,11 +398,11 @@ final class Coordinator {
 
         switch execution.result {
         case .command(let command, let raw):
+            // 받아쓰기 키로 말한 명령에는 말투가 쓰이지 않는다.
+            let label: String? = if case .dictate = mode.task { nil } else { mode.label }
             await finishVoiceCommand(
                 command, raw: raw, destination: destination, recorded: recorded,
-                timeout: timeout, timing: execution.timing,
-                // 받아쓰기 키로 말한 명령에는 말투가 쓰이지 않는다.
-                mode: mode.task == .edit ? mode.label : nil
+                timeout: timeout, timing: execution.timing, mode: label
             )
         case .failed(let reason, let raw):
             let label = if case .translate = mode.task { reason.label(for: "번역") } else { reason.label }
@@ -406,6 +415,18 @@ final class Coordinator {
                 let entry = DictationLog.failureEntry(
                     label: label, recorded: recorded, at: loggedAt, cause: cause, timing: execution.timing,
                     raw: raw, mode: mode.label
+                )
+                appendLog(entry, to: url)
+            }
+        case .transcriptionFailed(let reason):
+            let label = reason.label(for: "음성 인식")
+            reset()
+            overlay.showNotice("\(label) — 삽입 안 함")
+            if config.logEnabled, let url = DictationLog.fileURL {
+                let entry = DictationLog.failureEntry(
+                    label: label, recorded: recorded, at: loggedAt,
+                    cause: transcriptionCause(reason: reason, timeout: speechTimeout, server: speechServer),
+                    timing: execution.timing, mode: mode.label
                 )
                 appendLog(entry, to: url)
             }
@@ -505,6 +526,10 @@ final class Coordinator {
             result = await VoiceCommandProcessor.run(command, input: input) { text, instruction in
                 await requestLLMText(timeout: timeout) {
                     try await client.edit(text, instruction: instruction)
+                }
+            } rewrite: { selection, instruction in
+                await requestLLMText(timeout: rewriteTimeout(base: timeout, selectedLength: selection.selected.count)) {
+                    try await client.rewrite(selection, instruction: instruction)
                 }
             }
         }

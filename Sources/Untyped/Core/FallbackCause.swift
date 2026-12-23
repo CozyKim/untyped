@@ -46,3 +46,18 @@ func fallbackCause(
         }
     }
 }
+
+/// 외부 STT가 실패한 원인을 로그에 적을 한 줄로 만든다. 다듬기 서버와 다를 수 있어 주소와 모델을 함께 적는다.
+func transcriptionCause(reason: FallbackReason, timeout: Duration, server: SpeechServer) -> String? {
+    let target = "(\(server.baseURL.absoluteString) · 모델 \(server.model))"
+    switch reason {
+    case .noRefiner, .truncated, .notTranslated:
+        return nil
+    case .emptyResult:
+        return "서버가 빈 전사를 돌려줌 \(target)"
+    case .failed(let detail):
+        return "\(detail) \(target)"
+    case .timeout:
+        return "음성 인식 응답이 \(timeout.tenths)초 안에 없음 — 모델 로드 중 또는 서버 과부하 \(target)"
+    }
+}

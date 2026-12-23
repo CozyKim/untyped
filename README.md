@@ -87,7 +87,7 @@ The menu-bar mic icon shows state: idle, listening, refining.
 | **Tap** (< 250 ms) | Starts toggle recording; tap again to stop (can be disabled) |
 | **Send-to-app key** (optional second key) | Same hold/tap, but the result goes into a configured app: switch to it → paste → switch back. Shows a notice and does not start recording if that app is not running |
 
-A floating waveform appears at the bottom of the screen while listening and turns into a spinner while refining. With the two-step (Apple) backend, the words recognised so far appear under the waveform as you speak (last two lines) — a fast, tentative transcript that can differ from the final one; it disappears when you release the key and is never inserted or logged. The one-step (LLM audio) backend has no interim transcript, so nothing is shown there. If the raw transcript was inserted instead of a refined one, a notice explains why for 2.5 s — e.g. *다듬기 시간 초과 — 원본 삽입* (refinement timed out — raw inserted).
+A floating waveform appears at the bottom of the screen while listening and turns into a spinner while refining. With the two-step (Apple) backend, the words recognised so far appear under the waveform as you speak (last two lines) — a fast, tentative transcript that can differ from the final one; it disappears when you release the key and is never inserted or logged. The one-step (LLM audio) and external STT backends have no interim transcript, so nothing is shown there. If the raw transcript was inserted instead of a refined one, a notice explains why for 2.5 s — e.g. *다듬기 시간 초과 — 원본 삽입* (refinement timed out — raw inserted).
 
 ### Voice editing and submission
 
@@ -109,7 +109,10 @@ With LLM audio and voice commands enabled, audio is first transcribed verbatim a
 
 Settings → **음성 명령** has independent edit/submit toggles and one trigger phrase per line. Edit phrases match the beginning of speech; submit phrases match the whole utterance. Disable default-shortcut command recognition to dictate all speech as body text through the primary and target-app shortcuts.
 
-Settings → **전용 녹음 단축키** offers optional **AI 수정** (edit), **일반 받아쓰기 전용** (literal dictation) and **번역 전용** (translation) recording keys, all unset initially. The edit key accepts instructions without an edit prefix and applies them to the current field; the literal key inserts even command words as body text and never automatically presses Return. Existing transcription/refinement settings still apply. The translation key turns Korean speech into the language chosen under **번역할 언어** (English, Japanese or Simplified Chinese), dropping fillers and self-corrections. If the request fails or the reply is still mostly Korean, nothing is inserted, a notice says why, and the transcript is kept in the log. It ignores the custom system prompt and examples setting, never presses Return, and needs the refinement server even when Apple STT is used alone. There is no submit shortcut; use Enter.
+Settings → **전용 녹음 단축키** offers optional **AI 수정** (edit), **일반 받아쓰기 전용** (literal dictation) and **번역 전용** (translation) recording keys, all unset initially. The edit key accepts instructions without an edit prefix and applies them to the current field, or [rewrites just the selected text](#rewrite-selection) if there is a selection; the literal key inserts even command words as body text and never automatically presses Return. Existing transcription/refinement settings still apply. The translation key turns Korean speech into the language chosen under **번역할 언어** (English, Japanese or Simplified Chinese), dropping fillers and self-corrections. If the request fails or the reply is still mostly Korean, nothing is inserted, a notice says why, and the transcript is kept in the log. It ignores the custom system prompt and examples setting, never presses Return, and needs the refinement server even when Apple STT is used alone. There is no submit shortcut; use Enter.
+
+<a name="rewrite-selection"></a>
+**Rewriting selected text.** Select text in an input field, hold the **AI 수정** key and say what to do with it: “더 정중하게” (more polite), “영어로 번역해줘” (translate to English), “목록으로 바꿔줘” (make it a list), “이거 지워줘” (delete this). `AI 수정 · 선택한 글` shows under the waveform while listening. Without a selection the key makes partial edits as described above, and the spoken “수정, …” command never looks at the selection. The whole field is sent as context, but only the selected range changes, and its leading and trailing whitespace stays as it was. The original text is kept, with a notice, if the request fails, times out or is truncated, if the field changes meanwhile, if the selection changes meanwhile or cannot be found in the field's text, or if it contains an image or attachment. The result is plain text, so bold, links and other formatting in the selection are lost. The time limit grows by 0.02 s per selected character. A result longer than *최대 출력 토큰* is rejected; the default of 900 is roughly 1,600 Korean characters.
 
 Settings → **앱별 말투** sets a tone per app: **정중하게** ends sentences in “-습니다”, **편하게** in “-어요”. The app receiving the keyboard when the key goes down decides the tone; send-to-app uses the target app's. The tone name shows under the waveform while listening. Apps not in the list are left as they are, and editing and translation ignore tones. The LLM applies the tone while refining, so it has no effect with Apple STT alone or when the raw transcript is inserted after a failure.
 
@@ -145,9 +148,14 @@ Menu → **설정…** (Settings). Changes apply on **저장** (Save) without re
 | 앱으로 보내기 단축키 | `target_app_hotkey` | *(absent = off)* | second standalone modifier; must differ from `hotkey` |
 | 대상 앱 | `target_app_bundle_id` | *(absent)* | bundle ID of the app to send to, chosen with a file picker in Settings |
 | 앱으로 보내기 · 넣은 뒤 Return 누르기 | `target_app_press_return` | `false` | press Return after inserting into the target app |
-| 전사 방식 | `transcription_backend` | `apple` | `apple` = two steps: on-device `SpeechAnalyzer` → LLM refines the text. `llm_audio` = one step, no Apple STT: the recording (16 kHz mono WAV, `input_audio` content part) is appended after the same system prompt + few-shot pairs and the model — which must accept audio, e.g. `gemma-4-e2b-it` — returns the refined sentence directly. There is no raw transcript to fall back to: on failure (server down, model rejects audio, timeout = *다듬기 대기 시간* + recording length, truncated/empty) nothing is inserted and the notice/log say why |
+| 전사 방식 | `transcription_backend` | `apple` | `apple` = two steps: on-device `SpeechAnalyzer` → LLM refines the text. `llm_audio` = one step, no Apple STT: the recording (16 kHz mono WAV, `input_audio` content part) is appended after the same system prompt + few-shot pairs and the model — which must accept audio, e.g. `gemma-4-e2b-it` — returns the refined sentence directly. There is no raw transcript to fall back to: on failure (server down, model rejects audio, timeout = *다듬기 대기 시간* + recording length, truncated/empty) nothing is inserted and the notice/log say why. `external_stt` = two steps, no Apple STT: an external STT model transcribes the recording → LLM refines the text (see [External STT](#external-stt)) |
+| 음성 인식 모델 | `speech_model` | `""` | Model name for `external_stt`; required for that path |
+| 음성 인식 서버 주소 | `speech_base_url` | *(none = the refinement server)* | URL up to `/audio/transcriptions`, e.g. `http://127.0.0.1:8000/v1` |
+| 음성 인식 API 키 | `speech_api_key` | `""` | When empty, the refinement server's key is used only if the address is the same; a different address never receives it |
 | 받아쓰기 기록 | `log_enabled` | `true` | see [Logs](#logs) |
 | 로그인할 때 자동으로 시작 | *(not in the file)* | off | macOS login item (`SMAppService`); the system owns the state, so it also appears under System Settings › General › Login Items |
+
+<a name="external-stt"></a>External STT (`external_stt`): the recording (16 kHz mono WAV) is sent to an OpenAI-compatible `POST /audio/transcriptions`; refinement, translation and voice commands then work exactly as they do on an Apple transcript. The language is fixed to Korean (`ko`). Any local server (e.g. oMLX with a speech-to-text model) or cloud service offering this API works; pointing it at a remote server sends your recordings off the Mac. The timeout is *다듬기 대기 시간* + recording length. If transcription fails, nothing is inserted — it does not silently fall back to Apple — and the notice/log say why. Warm-up and Keep Alive only touch the refinement model, so the first request can time out if the server has unloaded the STT model.
 
 The system prompt is edited in place with a "기본값으로 되돌리기" (reset) button. The few-shot examples are viewable in Settings but live in code: `Sources/Untyped/Refine/RefinementPrompt.swift`.
 </details>
@@ -184,9 +192,9 @@ Text also goes into floating panels that take the keyboard without becoming the 
 
 Ordinary text fields and terminals/TUIs use the same send path, without receipt polling or timeout warnings. After pasting, the app allows 0.2 seconds for event handling before posting any configured Return. Send-to-app returns to the original app after sending. Dictated text stays on the clipboard so a delayed paste reads the new text. The original clipboard is restored only on a pre-paste failure; text is never resent automatically. Contextual partial edits are the explicit exception: they verify the exact expected field value before applying another range and restore the clipboard after confirmation.
 
-The header carries the recording length; the `소요:` line right under it says where the time after key-up went, per path. `apple`: `STT` is from key-up to the final on-device transcript, `다듬기` is the LLM refinement round trip (on a timeout or error, how long was waited before falling back). `llm_audio`: a single `오디오 다듬기` figure, because transcription and refinement are one request. The line is only present for dictations logged by this version — older entries keep their shape.
+The header carries the recording length; the `소요:` line right under it says where the time after key-up went, per path. `apple`: `STT` is from key-up to the final on-device transcript, `다듬기` is the LLM refinement round trip (on a timeout or error, how long was waited before falling back). `llm_audio`: a single `오디오 다듬기` figure, because transcription and refinement are one request. `external_stt`: `STT` is the transcription request round trip. The line is only present for dictations logged by this version — older entries keep their shape.
 
-Entries recorded with the edit or translation key, or dictated into an app with a tone, carry a `모드:` line under the header, e.g. `모드: 번역 → 영어` or `모드: 정중하게`. A failed translation keeps the transcript that was not inserted in its `STT :` line.
+Entries recorded with the edit or translation key, or dictated into an app with a tone, carry a `모드:` line under the header, e.g. `모드: 번역 → 영어`, `모드: AI 수정 · 선택한 글` or `모드: 정중하게`. A failed translation keeps the transcript that was not inserted in its `STT :` line.
 
 When the raw transcript was inserted instead, a `원인:` line under the timing says why — the local LLM server was not running (connection refused), the model was still loading (cold start: the warm-up request sent on key-down had not returned), the server answered but too slowly, or an HTTP error:
 
@@ -240,7 +248,8 @@ Sources/Untyped/
               AudioLevel.swift         RMS
               SystemAudioMuter.swift   mutes other apps' output while recording
   Transcribe/ Transcriber.swift        SpeechAnalyzer → String
-              AudioRecorder.swift      PCM buffers → WAV bytes (for `llm_audio`)
+              AudioRecorder.swift      PCM buffers → WAV bytes (for `llm_audio` and `external_stt`)
+              ExternalTranscriber.swift   WAV bytes → OpenAI-compatible transcription API → String
   Refine/     TextRefiner.swift        protocols, fallback policy, timeouts
               LLMHealth.swift          parse origin/health — skip warm-up when a model is loaded
               KeepAlive.swift          interval choices + the loop that touches the model so its idle TTL restarts
@@ -248,6 +257,10 @@ Sources/Untyped/
               PromptSpec.swift         system prompt and examples passed with each request
               TranslationPrompt.swift  target languages, translation rules and examples, still-Korean reply check
               TonePrompt.swift         rules and examples for each tone
+              VoiceEditPrompt.swift    partial-edit request, and verbatim transcription used to recognise commands
+              RewritePrompt.swift      rules and examples for rewriting selected text
+              VoiceSelection.swift     checks the selected range and sets outer whitespace aside
+              VoiceEditPlan.swift      turns a reply into the ranges to replace
               RefinementPrompt.swift   4 rules + glossary + 10 few-shot pairs; text or audio as the final turn
               MultipartChatMessage.swift  chat message whose content is a string or `input_audio`/`text` parts
   Output/     TextInserter.swift       clipboard write → ⌘V → optional Return (restore only on pre-paste failure)
@@ -256,7 +269,7 @@ Sources/Untyped/
               FocusReading.swift       values behind the focus check and the 환경 log line
 ```
 
-Dependencies point one way: `App → Core → { Input, Transcribe, Refine, Output }`. Leaf modules do not know each other; `Coordinator` knows all of them. The state machine (`reduce`) takes the clock as an argument, so it is tested deterministically. Requests use `temperature: 0`.
+Dependencies point one way: `App → Core → { Input, Transcribe, Refine, Output }`. Leaf modules do not know each other; `Coordinator` knows all of them. The state machine (`reduce`) takes the clock as an argument, so it is tested deterministically. Requests use `temperature: 0`. Only the rewrite request adds `chat_template_kwargs: {"enable_thinking": false}`, so the model does not think at length before answering; if the server rejects it with HTTP 400 or 422, the request is sent once more without the field.
 </details>
 
 ## Development
@@ -268,8 +281,8 @@ swift test
 After changing a prompt or its examples, print a result table from the configured server. There is no pass mark; read it and judge. Only the sample sentences in the script are sent.
 
 ```bash
-./Scripts/evaluate-prompts.sh            # dictation, translation and tones, 1-2 minutes
-./Scripts/evaluate-prompts.sh tone       # one suite: dictation, translate or tone
+./Scripts/evaluate-prompts.sh            # all four suites, 1-2 minutes
+./Scripts/evaluate-prompts.sh tone       # one suite: dictation, translate, tone or rewrite
 MODEL=<model name> ./Scripts/evaluate-prompts.sh
 ```
 

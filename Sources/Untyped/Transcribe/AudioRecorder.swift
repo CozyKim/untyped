@@ -2,8 +2,8 @@ import AVFAudio
 import Foundation
 import Speech
 
-/// 마이크 버퍼를 모아 WAV 파일 바이트로 만든다. 오디오를 LLM에 통째로 보내 한 요청으로 다듬는
-/// 경로가 SpeechAnalyzer 대신 쓴다. HTTP도 프롬프트도 모른다 — AudioCapture가 흘려주는 버퍼를
+/// 마이크 버퍼를 모아 WAV 파일 바이트로 만든다. 녹음을 통째로 보내는 경로(LLM 오디오, 외부
+/// STT)가 SpeechAnalyzer 대신 쓴다. HTTP도 프롬프트도 모른다 — AudioCapture가 흘려주는 버퍼를
 /// 받아 바이트로 쌓기만 한다.
 actor AudioRecorder {
     /// 16 kHz mono 16-bit PCM. 음성 모델의 오디오 인코더가 받는 표준 입력이라 서버 쪽

@@ -85,8 +85,17 @@ struct SettingsView: View {
                     Text("2단계 — Apple 음성 인식 후 LLM이 다듬기").tag(TranscriptionBackend.apple)
                     Text("1단계 — 오디오를 LLM에 보내 한 번에 다듬기").tag(TranscriptionBackend.llmAudio)
                     Text("Apple 음성 인식만 — 다듬기 없음").tag(TranscriptionBackend.appleOnly)
+                    Text("2단계 — 외부 STT 모델로 인식 후 LLM이 다듬기").tag(TranscriptionBackend.externalSTT)
                 }
-                Text("1단계는 위 서버의 모델이 오디오 입력을 받아야 합니다(예: gemma-4-e2b-it). 같은 프롬프트와 예시 뒤에 녹음을 붙여 한 요청으로 보냅니다. 원본 전사가 없으므로 실패하면 아무것도 넣지 않습니다.")
+                if draft.config.transcriptionBackend == .externalSTT {
+                    TextField("음성 인식 모델", text: $draft.config.speechModel)
+                    TextField("음성 인식 서버 주소", text: $draft.speechURLText, prompt: Text("다듬기 서버와 같음"))
+                    SecureField("음성 인식 API 키", text: $draft.config.speechAPIKey)
+                    Text("OpenAI 호환 전사 API(/audio/transcriptions)로 녹음을 보냅니다. 주소를 비우면 다듬기 서버를 쓰고, 그때 키도 비우면 다듬기 서버의 키를 씁니다. 외부 서버를 지정하면 녹음이 그 서버로 전송됩니다. 말하는 동안 글자가 보이지 않고, 인식에 실패하면 아무것도 넣지 않습니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("1단계는 다듬기 서버의 모델이 오디오 입력을 받아야 합니다(예: gemma-4-e2b-it). 같은 프롬프트와 예시 뒤에 녹음을 붙여 한 요청으로 보냅니다. 원본 전사가 없으므로 실패하면 아무것도 넣지 않습니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("Apple 음성 인식만 쓰면 서버 없이 동작하고 전사를 그대로 넣습니다. 다듬기 프롬프트와 \"원본 삽입 때도 Return 누르기\"는 영향을 주지 않습니다.")
@@ -138,7 +147,7 @@ struct SettingsView: View {
             }
             Section("전용 녹음 단축키") {
                 ShortcutPicker("AI 수정", shortcut: $draft.config.editHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
-                Text("현재 입력창을 고칩니다. ‘수정’ 같은 명령어 없이 ‘내일을 오늘로 바꿔’처럼 수정 내용만 말하세요. 전송하지 않습니다. 수정에는 다듬기 서버가 필요합니다.")
+                Text("현재 입력창을 고칩니다. ‘수정’ 같은 명령어 없이 ‘내일을 오늘로 바꿔’처럼 수정 내용만 말하세요. 글을 선택하고 누르면 선택한 부분만 ‘더 정중하게’, ‘영어로’ 같은 지시대로 다시 씁니다. 전송하지 않습니다. 수정에는 다듬기 서버가 필요합니다.")
                     .font(.caption).foregroundStyle(.secondary)
                 ShortcutPicker("일반 받아쓰기 전용", shortcut: $draft.config.literalHotkey, onBeginCapture: coordinator.beginShortcutCapture, onEndCapture: coordinator.endShortcutCapture)
                 Text("‘수정’, ‘보내’도 본문으로 입력합니다. 선택한 전사·다듬기 방식은 유지하고, 넣은 뒤 자동 Return은 누르지 않습니다.")

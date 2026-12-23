@@ -41,6 +41,12 @@ func audioRefineTimeout(for recorded: Duration, base: Duration) -> Duration {
     base + recorded
 }
 
+/// 선택한 글을 다시 쓸 때의 타임아웃. 짧은 지시로 긴 글을 고칠 수 있어 녹음 길이만으로는 모자란다.
+/// 글자당 0.02초는 로컬 E4B 모델에서 잰 0.006초의 세 배가 넘는다.
+func rewriteTimeout(base: Duration, selectedLength: Int) -> Duration {
+    base + .milliseconds(20 * selectedLength)
+}
+
 /// 원본 전사를 넣게 된 이유. 오버레이 알림과 로그가 같은 문구를 쓴다.
 /// 오디오를 한 요청으로 다듬다 실패한 이유로도 쓴다 — 같은 서버에 같은 방식으로 묻기 때문에
 /// 실패의 종류가 같다. 다만 그때는 넣을 원본이 없어 "원본 삽입" 대신 "삽입 안 함"이 된다.
@@ -71,12 +77,12 @@ enum FallbackReason: Equatable, Sendable {
 }
 
 /// 요청 실패를 로그에 남길 한 줄로 바꾼다. 로컬 LLM 서버가 꺼져 있는 경우(연결 거부)를 가장
-/// 먼저 알아볼 수 있어야 한다.
-func failureDetail(of error: any Error) -> String {
+/// 먼저 알아볼 수 있어야 한다. server는 요청을 받은 서버의 이름이다.
+func failureDetail(of error: any Error, server: String = "로컬 LLM 서버") -> String {
     if let urlError = error as? URLError {
         switch urlError.code {
         case .cannotConnectToHost:
-            return "연결 거부 — 로컬 LLM 서버가 실행 중이 아님"
+            return "연결 거부 — \(server)가 실행 중이 아님"
         case .networkConnectionLost:
             // 예열 때 열린 keep-alive 연결을 서버가 유휴 종료한 뒤 다듬기 요청이 그 연결을
             // 재사용하면 이 오류가 난다. 서버가 꺼진 것과는 다르다.
@@ -121,9 +127,10 @@ enum LLMTextResult: Equatable, Sendable {
 }
 
 /// LLM 요청을 타임아웃과 경쟁시킨다. 텍스트 다듬기와 오디오 다듬기가 같은 정책을 쓴다 —
-/// 늦으면 취소하고, 오류는 로그용 원인으로 바꾸고, 공백뿐인 결과는 실패로 친다.
+/// 늦으면 취소하고, 오류는 로그용 원인으로 바꾸고, 공백뿐인 결과는 실패로 친다. 외부 STT 요청도 이 정책을 따른다.
 func requestLLMText(
     timeout: Duration,
+    server: String = "로컬 LLM 서버",
     _ request: @escaping @Sendable () async throws -> String
 ) async -> LLMTextResult {
     enum Race: Sendable {
@@ -152,7 +159,7 @@ func requestLLMText(
         if let refinerError = error as? RefinerError, case .truncated = refinerError {
             return .failed(.truncated)
         }
-        return .failed(.failed(detail: failureDetail(of: error)))
+        return .failed(.failed(detail: failureDetail(of: error, server: server)))
     case .finished(.success(let text)):
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failed(.emptyResult) }

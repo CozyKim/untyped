@@ -87,6 +87,68 @@ struct SettingsDraftTests {
         #expect(draft.config.systemPrompt == nil)
         #expect(draft.hasUnsavedChanges)
     }
+
+    @Test func speechAddressAloneCountsAsAnUnsavedChange() {
+        var draft = SettingsDraft(config: .defaultConfig, launchAtLogin: false)
+        draft.speechURLText = "https://speech.example.com/v1"
+        #expect(draft.hasUnsavedChanges)
+        draft.markSaved()
+        #expect(!draft.hasUnsavedChanges)
+        draft.speechURLText = ""
+        #expect(draft.hasUnsavedChanges)
+    }
+
+    @Test func speechServerTextIsNormalized() throws {
+        var draft = SettingsDraft(config: .defaultConfig, launchAtLogin: false)
+        #expect(draft.speechURLText == "")
+        draft.config.transcriptionBackend = .externalSTT
+        draft.config.speechModel = " asr "
+        draft.speechURLText = " https://speech.example.com/v1 "
+        let config = try draft.validatedConfig()
+        #expect(config.speechBaseURL?.absoluteString == "https://speech.example.com/v1")
+        #expect(config.speechModel == "asr")
+
+        draft.speechURLText = "  "
+        #expect(try draft.validatedConfig().speechBaseURL == nil)
+    }
+
+    @Test func externalSpeechNeedsAModelAndAValidAddress() throws {
+        var draft = SettingsDraft(config: .defaultConfig, launchAtLogin: false)
+        draft.config.transcriptionBackend = .externalSTT
+        #expect(throws: SettingsDraft.ValidationError.self) { try draft.validatedConfig() }
+        draft.config.speechModel = "asr"
+        _ = try draft.validatedConfig()
+        draft.speechURLText = "not a URL"
+        #expect(throws: SettingsDraft.ValidationError.self) { try draft.validatedConfig() }
+    }
+
+    /// 다른 방식을 고르면 외부 STT 입력란이 보이지 않는다. 보이지 않는 값 때문에 저장이 막히면 안 된다.
+    @Test func hiddenSpeechFieldsNeverBlockSaving() throws {
+        var config = AppConfig.defaultConfig
+        config.speechBaseURL = URL(string: "https://speech.example.com/v1")
+        var draft = SettingsDraft(config: config, launchAtLogin: false)
+        draft.speechURLText = "not a URL"
+        #expect(try draft.validatedConfig().speechBaseURL == config.speechBaseURL)
+    }
+
+    /// 주소·모델·키는 한 묶음이다. 키만 저장되면 나중에 그 키가 다른 서버로 간다.
+    @Test func hiddenSpeechFieldsAreSavedTogetherOrNotAtAll() throws {
+        var config = AppConfig.defaultConfig
+        config.speechBaseURL = URL(string: "https://old.example.com/v1")
+        config.speechModel = "old"
+        config.speechAPIKey = "sk-old"
+        var draft = SettingsDraft(config: config, launchAtLogin: false)
+        draft.config.speechModel = "new"
+        draft.config.speechAPIKey = "sk-new"
+        draft.speechURLText = "https://new.example.com/v1"
+        let saved = try draft.validatedConfig()
+        #expect(saved.speechServer == SpeechServer(
+            baseURL: URL(string: "https://new.example.com/v1")!, model: "new", apiKey: "sk-new"
+        ))
+
+        draft.speechURLText = "not a URL"
+        #expect(try draft.validatedConfig().speechServer == config.speechServer)
+    }
 }
 
 @MainActor

@@ -7,6 +7,9 @@ private final class VoiceEditServer: URLProtocol {
     nonisolated(unsafe) static var reasoningContent: String?
     nonisolated(unsafe) static var finishReason = "stop"
     nonisolated(unsafe) static var sentBody = Data()
+    /// 요청마다 하나씩 꺼내 쓰는 상태 코드. 비면 200이다.
+    nonisolated(unsafe) static var statuses: [Int] = []
+    nonisolated(unsafe) static var sentBodies: [Data] = []
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "voice-edit.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -27,7 +30,9 @@ private final class VoiceEditServer: URLProtocol {
             }
             Self.sentBody = data
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        Self.sentBodies.append(Self.sentBody)
+        let status = Self.statuses.isEmpty ? 200 : Self.statuses.removeFirst()
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         var message: [String: Any] = ["role": "assistant"]
         if let content = Self.content { message["content"] = content }
         if let reasoning = Self.reasoningContent { message["reasoning_content"] = reasoning }
@@ -48,6 +53,8 @@ struct VoiceEditRequestTests {
         VoiceEditServer.content = ""
         VoiceEditServer.reasoningContent = nil
         VoiceEditServer.sentBody = Data()
+        VoiceEditServer.statuses = []
+        VoiceEditServer.sentBodies = []
     }
 
     private var client: OpenAICompatibleRefiner {
@@ -113,5 +120,51 @@ struct VoiceEditRequestTests {
             raw, using: client, prompt: PromptSpec(system: "규칙", examples: []), timeout: .seconds(5)
         )
         #expect(outcome == .fallback(raw, .emptyResult))
+    }
+
+    private func selection() throws -> VoiceSelection {
+        let text = "경로는 a/b 입니다.\n\"내일\" 봐요."
+        return try VoiceSelection(text: text, range: (text as NSString).range(of: "\"내일\" 봐요."), reported: nil)
+    }
+
+    private func body(_ data: Data) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test func rewriteSendsTheSelectionInAFixedOrderWithoutThinking() async throws {
+        VoiceEditServer.content = #"{"replacement":"\"내일\" 뵙겠습니다."}"#
+        let answer = try await client.rewrite(selection(), instruction: "정중하게")
+        #expect(try VoiceEditPlan.replacing(selection(), with: answer).result == "경로는 a/b 입니다.\n\"내일\" 뵙겠습니다.")
+        let sent = try body(VoiceEditServer.sentBody)
+        #expect((sent["chat_template_kwargs"] as? [String: Bool]) == ["enable_thinking": false])
+        let messages = try #require(sent["messages"] as? [[String: String]])
+        #expect(messages.count == 12)
+        #expect(messages.last?["content"] == #"{"text":"경로는 a/b 입니다.\n\"내일\" 봐요.","selection":"\"내일\" 봐요.","instruction":"정중하게"}"#)
+    }
+
+    @Test(arguments: [400, 422])
+    func serverThatRejectsTheThinkingSwitchIsAskedOnceMoreWithoutIt(status: Int) async throws {
+        VoiceEditServer.statuses = [status]
+        VoiceEditServer.content = #"{"replacement":"됨"}"#
+        #expect(try await client.rewrite(selection(), instruction: "바꿔") == #"{"replacement":"됨"}"#)
+        #expect(VoiceEditServer.sentBodies.count == 2)
+        #expect(try body(#require(VoiceEditServer.sentBodies.last))["chat_template_kwargs"] == nil)
+    }
+
+    @Test(arguments: [[400, 400], [500]])
+    func otherRewriteFailuresAreNotRetried(statuses: [Int]) async throws {
+        VoiceEditServer.statuses = statuses
+        await #expect(throws: RefinerError.self) { try await client.rewrite(selection(), instruction: "바꿔") }
+        #expect(VoiceEditServer.sentBodies.count == statuses.count)
+    }
+
+    @Test func otherRequestsKeepTheirBody() async throws {
+        VoiceEditServer.content = #"{"edits":[]}"#
+        _ = try await client.edit("원문", instruction: "바꿔")
+        #expect(try body(VoiceEditServer.sentBody).keys.sorted() == ["max_tokens", "messages", "model", "temperature"])
+    }
+
+    @Test func longerSelectionsWaitLonger() {
+        #expect(rewriteTimeout(base: .seconds(4), selectedLength: 500) == .seconds(14))
     }
 }

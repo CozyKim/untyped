@@ -3,6 +3,8 @@ import Foundation
 /// 명령의 위치와 경계를 명시한다. 본문 속의 '보내'나 '수정사항'은 받아쓰기다.
 enum VoiceCommand: Equatable, Sendable {
     case edit(String)
+    /// 선택한 글을 지시대로 다시 쓴다. AI 수정 키로만 생기고 음성 명령으로는 만들지 않는다.
+    case rewrite(String)
     case submit
 
     static func parse(_ text: String, enabled: Bool = true, rules: VoiceCommandRules = .init()) -> Self? {

@@ -86,3 +86,23 @@ func reasonsThatAreSelfExplanatoryHaveNoCause(reason: FallbackReason) {
     )
     #expect(cause == "로컬 LLM 서버에 연결할 수 없음 (http://127.0.0.1:8081/v1) — 꺼져 있거나 주소가 잘못됨. 대기 상한 5.0초")
 }
+
+// MARK: - 외부 STT
+
+@Test func transcriptionCauseNamesTheSpeechServerAndModel() {
+    let server = SpeechServer(baseURL: URL(string: "http://127.0.0.1:9000/v1")!, model: "asr", apiKey: "sk-secret")
+    #expect(transcriptionCause(reason: .failed(detail: "HTTP 404"), timeout: .seconds(8), server: server)
+        == "HTTP 404 (http://127.0.0.1:9000/v1 · 모델 asr)")
+    #expect(transcriptionCause(reason: .timeout, timeout: .seconds(8), server: server)
+        == "음성 인식 응답이 8.0초 안에 없음 — 모델 로드 중 또는 서버 과부하 (http://127.0.0.1:9000/v1 · 모델 asr)")
+    #expect(transcriptionCause(reason: .emptyResult, timeout: .seconds(8), server: server)
+        == "서버가 빈 전사를 돌려줌 (http://127.0.0.1:9000/v1 · 모델 asr)")
+}
+
+@Test func connectionRefusalNamesTheServerThatRefused() async {
+    #expect(failureDetail(of: URLError(.cannotConnectToHost)) == "연결 거부 — 로컬 LLM 서버가 실행 중이 아님")
+    let result = await requestLLMText(timeout: .seconds(5), server: "음성 인식 서버") {
+        throw URLError(.cannotConnectToHost)
+    }
+    #expect(result == .failed(.failed(detail: "연결 거부 — 음성 인식 서버가 실행 중이 아님")))
+}
