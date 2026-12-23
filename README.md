@@ -87,7 +87,7 @@ The menu-bar mic icon shows state: idle, listening, refining.
 | **Tap** (< 250 ms) | Starts toggle recording; tap again to stop (can be disabled) |
 | **Send-to-app key** (optional second key) | Same hold/tap, but the result goes into a configured app: switch to it → paste → switch back. Shows a notice and does not start recording if that app is not running |
 
-A floating waveform appears at the bottom of the screen while listening and turns into a spinner while refining. With the two-step (Apple) backend, the words recognised so far appear under the waveform as you speak (last two lines) — a fast, tentative transcript that can differ from the final one; it disappears when you release the key and is never inserted or logged. The one-step (LLM audio) backend has no interim transcript, so nothing is shown there. If the raw transcript was inserted instead of a refined one, a notice explains why for 2.5 s — e.g. *다듬기 시간 초과 — 원본 삽입* (refinement timed out — raw inserted).
+A floating waveform appears at the bottom of the screen while listening and turns into a spinner while refining. With the two-step (Apple) backend, the words recognised so far appear under the waveform as you speak (last two lines) — a fast, tentative transcript that can differ from the final one; it disappears when you release the key and is never inserted or logged. The one-step (LLM audio) and external STT backends have no interim transcript, so nothing is shown there. If the raw transcript was inserted instead of a refined one, a notice explains why for 2.5 s — e.g. *다듬기 시간 초과 — 원본 삽입* (refinement timed out — raw inserted).
 
 ### Voice editing and submission
 
@@ -145,9 +145,14 @@ Menu → **설정…** (Settings). Changes apply on **저장** (Save) without re
 | 앱으로 보내기 단축키 | `target_app_hotkey` | *(absent = off)* | second standalone modifier; must differ from `hotkey` |
 | 대상 앱 | `target_app_bundle_id` | *(absent)* | bundle ID of the app to send to, chosen with a file picker in Settings |
 | 앱으로 보내기 · 넣은 뒤 Return 누르기 | `target_app_press_return` | `false` | press Return after inserting into the target app |
-| 전사 방식 | `transcription_backend` | `apple` | `apple` = two steps: on-device `SpeechAnalyzer` → LLM refines the text. `llm_audio` = one step, no Apple STT: the recording (16 kHz mono WAV, `input_audio` content part) is appended after the same system prompt + few-shot pairs and the model — which must accept audio, e.g. `gemma-4-e2b-it` — returns the refined sentence directly. There is no raw transcript to fall back to: on failure (server down, model rejects audio, timeout = *다듬기 대기 시간* + recording length, truncated/empty) nothing is inserted and the notice/log say why |
+| 전사 방식 | `transcription_backend` | `apple` | `apple` = two steps: on-device `SpeechAnalyzer` → LLM refines the text. `llm_audio` = one step, no Apple STT: the recording (16 kHz mono WAV, `input_audio` content part) is appended after the same system prompt + few-shot pairs and the model — which must accept audio, e.g. `gemma-4-e2b-it` — returns the refined sentence directly. There is no raw transcript to fall back to: on failure (server down, model rejects audio, timeout = *다듬기 대기 시간* + recording length, truncated/empty) nothing is inserted and the notice/log say why. `external_stt` = two steps, no Apple STT: an external STT model transcribes the recording → LLM refines the text (see [External STT](#external-stt)) |
+| 음성 인식 모델 | `speech_model` | `""` | Model name for `external_stt`; required for that path |
+| 음성 인식 서버 주소 | `speech_base_url` | *(none = the refinement server)* | URL up to `/audio/transcriptions`, e.g. `http://127.0.0.1:8000/v1` |
+| 음성 인식 API 키 | `speech_api_key` | `""` | When empty, the refinement server's key is used only if the address is the same; a different address never receives it |
 | 받아쓰기 기록 | `log_enabled` | `true` | see [Logs](#logs) |
 | 로그인할 때 자동으로 시작 | *(not in the file)* | off | macOS login item (`SMAppService`); the system owns the state, so it also appears under System Settings › General › Login Items |
+
+<a name="external-stt"></a>External STT (`external_stt`): the recording (16 kHz mono WAV) is sent to an OpenAI-compatible `POST /audio/transcriptions`; refinement, translation and voice commands then work exactly as they do on an Apple transcript. The language is fixed to Korean (`ko`). Any local server (e.g. oMLX with a speech-to-text model) or cloud service offering this API works; pointing it at a remote server sends your recordings off the Mac. The timeout is *다듬기 대기 시간* + recording length. If transcription fails, nothing is inserted — it does not silently fall back to Apple — and the notice/log say why. Warm-up and Keep Alive only touch the refinement model, so the first request can time out if the server has unloaded the STT model.
 
 The system prompt is edited in place with a "기본값으로 되돌리기" (reset) button. The few-shot examples are viewable in Settings but live in code: `Sources/Untyped/Refine/RefinementPrompt.swift`.
 </details>
@@ -184,7 +189,7 @@ Text also goes into floating panels that take the keyboard without becoming the 
 
 Ordinary text fields and terminals/TUIs use the same send path, without receipt polling or timeout warnings. After pasting, the app allows 0.2 seconds for event handling before posting any configured Return. Send-to-app returns to the original app after sending. Dictated text stays on the clipboard so a delayed paste reads the new text. The original clipboard is restored only on a pre-paste failure; text is never resent automatically. Contextual partial edits are the explicit exception: they verify the exact expected field value before applying another range and restore the clipboard after confirmation.
 
-The header carries the recording length; the `소요:` line right under it says where the time after key-up went, per path. `apple`: `STT` is from key-up to the final on-device transcript, `다듬기` is the LLM refinement round trip (on a timeout or error, how long was waited before falling back). `llm_audio`: a single `오디오 다듬기` figure, because transcription and refinement are one request. The line is only present for dictations logged by this version — older entries keep their shape.
+The header carries the recording length; the `소요:` line right under it says where the time after key-up went, per path. `apple`: `STT` is from key-up to the final on-device transcript, `다듬기` is the LLM refinement round trip (on a timeout or error, how long was waited before falling back). `llm_audio`: a single `오디오 다듬기` figure, because transcription and refinement are one request. `external_stt`: `STT` is the transcription request round trip. The line is only present for dictations logged by this version — older entries keep their shape.
 
 Entries recorded with the edit or translation key, or dictated into an app with a tone, carry a `모드:` line under the header, e.g. `모드: 번역 → 영어` or `모드: 정중하게`. A failed translation keeps the transcript that was not inserted in its `STT :` line.
 
@@ -240,7 +245,8 @@ Sources/Untyped/
               AudioLevel.swift         RMS
               SystemAudioMuter.swift   mutes other apps' output while recording
   Transcribe/ Transcriber.swift        SpeechAnalyzer → String
-              AudioRecorder.swift      PCM buffers → WAV bytes (for `llm_audio`)
+              AudioRecorder.swift      PCM buffers → WAV bytes (for `llm_audio` and `external_stt`)
+              ExternalTranscriber.swift   WAV bytes → OpenAI-compatible transcription API → String
   Refine/     TextRefiner.swift        protocols, fallback policy, timeouts
               LLMHealth.swift          parse origin/health — skip warm-up when a model is loaded
               KeepAlive.swift          interval choices + the loop that touches the model so its idle TTL restarts

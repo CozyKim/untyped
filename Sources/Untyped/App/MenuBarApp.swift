@@ -35,10 +35,9 @@ struct MenuBarApp: App {
                 Divider()
             }
             Text(statusLabel)
-            // STT만 쓰는 설정에서는 서버가 꺼져 있는 것이 정상이라 안내하지 않는다.
-            if !coordinator.refinerAvailable, coordinator.config.transcriptionBackend.refinesText {
+            if !coordinator.refinerAvailable, let notice = coordinator.config.refinerDownNotice {
                 Divider()
-                Text("다듬기 서버에 연결할 수 없음 — 원본 받아쓰기만 삽입됩니다")
+                Text(notice)
             }
             Divider()
             OpenSettingsButton {
