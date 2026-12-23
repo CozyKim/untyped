@@ -90,7 +90,7 @@ enum TextInserter {
     }
 
     /// 일반 삽입은 게시 전 실패에만 원래 클립보드를 복원하고 게시 뒤에는 새 문자열을 남긴다.
-    /// expectedReplacement가 있는 부분 수정만 정확한 결과를 확인한 뒤 복원한다. 자동 재전송은 없다.
+    /// expectedReplacement가 있는 수정만 앱이 붙여넣기를 끝낸 것을 확인한 뒤 복원한다. 자동 재전송은 없다.
     @MainActor
     @discardableResult
     static func insert(
@@ -188,6 +188,14 @@ enum TextInserter {
         // 부분 수정은 다음 패치의 UTF-16 범위와 클립보드 복원에 정확한 결과가 필요하다.
         // 이 분기는 expectedReplacement를 명시한 편집 경로에서만 실행한다.
         if let expectedReplacement {
+            // 결과가 기대와 달라도 앱이 클립보드를 더 읽지 않으면 돌려놓는다. 삭제는 Backspace만 보냈고, 입력값이
+            // 달라졌으면 붙여넣기는 이미 처리됐다. 입력값이 그대로면 ⌘V가 늦게 처리될 수 있어 새 문자열을 남긴다.
+            defer {
+                let value = targetValue()
+                if text.isEmpty || (value != nil && !exactlyMatches(value, expectedReplacement.before)) {
+                    restore(savedItems, to: pasteboard, ifOwned: ownedCount)
+                }
+            }
             let deadline = ContinuousClock.now + timeout
             while true {
                 guard !Task.isCancelled else { return report(.cancelled) }
@@ -196,7 +204,6 @@ enum TextInserter {
                 guard pasteboard.changeCount == ownedCount else { return report(.clipboardChanged) }
                 if focus == true, exactlyMatches(targetValue(), expectedReplacement.after), hasFocus() == true {
                     guard pasteboard.changeCount == ownedCount else { return report(.clipboardChanged) }
-                    restore(savedItems, to: pasteboard, ifOwned: ownedCount)
                     return report(.inserted)
                 }
                 guard ContinuousClock.now < deadline else { return report(.unconfirmed) }

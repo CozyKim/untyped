@@ -256,7 +256,7 @@ final class Coordinator {
     /// 키를 이어받을 때도 부른다. 그때는 captureSettings를 새로 찍지 않아 처음 녹음의 설정을 유지한다.
     private func configureCaptureIntent(_ route: RecordingRoute) {
         // AI 수정은 선택한 글이 있는지에 따라 할 일이 달라지므로 입력창을 먼저 읽는다.
-        let editInput = route == .edit ? VoiceCommandInput.capture() : nil
+        let editInput = route == .edit ? VoiceCommandInput.capture(readsSelection: true) : nil
         let context = RecordingContext(
             route: route, frontmostAppID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
             targetAppID: config.targetAppBundleID, hasSelection: editInput?.selection != nil

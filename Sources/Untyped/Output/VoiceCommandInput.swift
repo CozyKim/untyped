@@ -86,7 +86,8 @@ struct VoiceCommandInput {
         return CFEqual(element, current)
     }
 
-    static func capture(pid: pid_t? = nil) -> Self? {
+    /// 선택은 AI 수정 키만 쓰므로 필요할 때만 읽는다. 앱이 느리면 조회마다 최대 0.1초가 걸린다.
+    static func capture(pid: pid_t? = nil, readsSelection: Bool = false) -> Self? {
         guard TextInserter.hasAccessibilityPermission,
               let pid = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier,
               let element = focusedElement(pid: pid)
@@ -170,25 +171,49 @@ struct VoiceCommandInput {
                 return true
             },
             failureReason: { diagnostic },
-            selection: text == nil ? nil : currentSelection(element)
+            selection: readsSelection && text != nil ? currentSelection(element) : nil
         )
     }
 
+    /// 접근성 조회 결과. absent는 앱이 그 값이 없다고 답한 것이고, failed는 답을 받지 못한 것이다.
+    enum Read<Value> { case value(Value), absent, failed }
+
+    /// 읽지 못한 선택을 없는 것으로 보면 지시가 입력창 전체에 적용된다. 그때는 VoiceSelection이 거부할 범위를 돌려준다.
+    static func selection(range: Read<NSRange>, text: Read<String>) -> (range: NSRange, text: String?)? {
+        let unreadable = NSRange(location: NSNotFound, length: 0)
+        switch (range, text) {
+        case (.value(let range), _) where range.length <= 0: return nil
+        case (.value(let range), .value(let text)): return (range, text)
+        case (.value(let range), _): return (range, nil)
+        case (_, .value(let text)): return text.isEmpty ? nil : (unreadable, text)
+        case (.absent, .absent): return nil
+        default: return (unreadable, nil)
+        }
+    }
+
     private static func currentSelection(_ element: AXUIElement) -> (range: NSRange, text: String?)? {
-        guard let range = selectedRange(element), range.length > 0 else { return nil }
-        return (range, attribute(element, kAXSelectedTextAttribute) as? String)
+        let text: Read<String> = switch read(element, kAXSelectedTextAttribute) {
+        case .value(let value): (value as? String).map { .value($0) } ?? .failed
+        case .absent: .absent
+        case .failed: .failed
+        }
+        return selection(range: selectedRange(element), text: text)
     }
 
     private static func selectionMatches(_ element: AXUIElement, range: NSRange) -> Bool {
-        selectedRange(element) == range
+        if case .value(range) = selectedRange(element) { true } else { false }
     }
 
-    private static func selectedRange(_ element: AXUIElement) -> NSRange? {
-        guard let value = attribute(element, kAXSelectedTextRangeAttribute),
-              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        var selected = CFRange()
-        guard AXValueGetValue(value as! AXValue, .cfRange, &selected) else { return nil }
-        return NSRange(location: selected.location, length: selected.length)
+    private static func selectedRange(_ element: AXUIElement) -> Read<NSRange> {
+        switch read(element, kAXSelectedTextRangeAttribute) {
+        case .absent: return .absent
+        case .failed: return .failed
+        case .value(let value):
+            var selected = CFRange()
+            guard CFGetTypeID(value) == AXValueGetTypeID(),
+                  AXValueGetValue(value as! AXValue, .cfRange, &selected) else { return .failed }
+            return .value(NSRange(location: selected.location, length: selected.length))
+        }
     }
 
     private static func focusedElement(pid: pid_t) -> AXUIElement? {
@@ -202,8 +227,15 @@ struct VoiceCommandInput {
     }
 
     private static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        if case .value(let value) = read(element, key) { value } else { nil }
+    }
+
+    private static func read(_ element: AXUIElement, _ key: String) -> Read<CFTypeRef> {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
-        return value
+        switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
+        case .success: return value.map { .value($0) } ?? .absent
+        case .noValue, .attributeUnsupported, .notImplemented: return .absent
+        default: return .failed
+        }
     }
 }

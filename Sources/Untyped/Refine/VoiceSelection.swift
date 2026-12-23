@@ -28,6 +28,8 @@ struct VoiceSelection: Equatable, Sendable {
         guard let last = inner.lastIndex(where: { !$0.isWhitespace }) else {
             throw VoiceEditPlan.Failure.blankSelection
         }
+        // 접근성 값에서 이미지와 첨부는 U+FFFC 한 글자다. 글로 다시 붙여넣으면 되살릴 수 없다.
+        guard !inner.contains("\u{FFFC}") else { throw VoiceEditPlan.Failure.containsAttachment }
         self.text = text
         selected = String(inner[...last])
         self.range = NSRange(location: range.location + leading.utf16.count, length: selected.utf16.count)

@@ -123,14 +123,14 @@ struct OpenAICompatibleRefiner: TextRefiner, AudioRefiner {
     /// 선택한 글을 다시 쓴다. 응답은 `VoiceEditPlan.replacing`이 해석한다.
     ///
     /// 모델이 답하기 전에 길게 생각하면 400자를 고치는 데 10초가 넘게 걸려 생각을 끈다. 이 필드를 모르는 서버는
-    /// 요청을 400으로 거부할 수 있으므로 그때만 빼고 한 번 더 보낸다.
+    /// 요청을 400이나 422로 거부할 수 있으므로 그때만 빼고 한 번 더 보낸다.
     func rewrite(_ selection: VoiceSelection, instruction: String) async throws -> String {
         let messages = RewritePrompt.messages(for: selection, instruction: instruction)
         do {
             return try await completionText(for: chatCompletionsRequest(
                 messages: messages, maxTokens: maxTokens, templateOptions: TemplateOptions(enable_thinking: false)
             ))
-        } catch RefinerError.badStatus(400) {
+        } catch RefinerError.badStatus(let code) where code == 400 || code == 422 {
             return try await completionText(for: chatCompletionsRequest(messages: messages, maxTokens: maxTokens))
         }
     }

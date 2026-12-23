@@ -125,8 +125,9 @@ struct VoiceEditRequestTests {
         #expect(messages.last?["content"] == #"{"text":"경로는 a/b 입니다.\n\"내일\" 봐요.","selection":"\"내일\" 봐요.","instruction":"정중하게"}"#)
     }
 
-    @Test func serverThatRejectsTheThinkingSwitchIsAskedOnceMoreWithoutIt() async throws {
-        VoiceEditServer.statuses = [400]
+    @Test(arguments: [400, 422])
+    func serverThatRejectsTheThinkingSwitchIsAskedOnceMoreWithoutIt(status: Int) async throws {
+        VoiceEditServer.statuses = [status]
         VoiceEditServer.content = #"{"replacement":"됨"}"#
         #expect(try await client.rewrite(selection(), instruction: "바꿔") == #"{"replacement":"됨"}"#)
         #expect(VoiceEditServer.sentBodies.count == 2)

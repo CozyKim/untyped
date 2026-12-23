@@ -207,4 +207,28 @@ struct VoiceCommandProcessorTests {
         #expect(result == .edited("모레 봐요. 끝."))
         #expect(field.value == "모레 봐요. 끝.")
     }
+
+    @Test func rewriteCanDeleteTheSelection() async {
+        let field = Field("내일 봐요. 끝.", selecting: "내일 봐요.")
+        #expect(await rewrite("지워줘", in: field) { _, _ in .text(#"{"replacement":""}"#) } == .edited(" 끝."))
+        #expect(field.value == " 끝.")
+    }
+
+    @Test func rewriteStopsBeforeTheRequestWhenTheFieldChanged() async {
+        let field = Field("내일 봐요. 끝.", selecting: "내일 봐요.")
+        let captured = field.input
+        field.value = "직접 편집"
+        var moved = field.input
+        moved = VoiceCommandInput(
+            text: moved.text, isCurrent: { false }, read: moved.read, writeRange: moved.writeRange,
+            postReturn: moved.postReturn, selection: captured.selection
+        )
+        for input in [captured, moved] {
+            let result = await VoiceCommandProcessor.run(.rewrite("정중하게"), input: input, edit: { _, _ in .failed(.noRefiner) }) { _, _ in
+                Issue.record("바뀐 입력창으로 요청 금지"); return .failed(.noRefiner)
+            }
+            #expect(result == .failed(VoiceCommandInput.Result.changed.notice))
+        }
+        #expect(field.writes == 0)
+    }
 }

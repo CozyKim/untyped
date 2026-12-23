@@ -74,4 +74,33 @@ struct PartialPasteTests {
         #expect(result == .notReady)
         #expect(board.string(forType: .string) == "clipboard")
     }
+
+    /// 앱이 줄바꿈 등을 바꿔 넣으면 기대한 값과 다르지만 붙여넣기는 이미 끝났다. 클립보드를 더 읽지 않는다.
+    @Test func clipboardComesBackWhenTheAppAltersThePastedText() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("clipboard", forType: .string)
+        var value = "준비물"
+        let result = await TextInserter.insert(
+            "- 가\n- 나", into: board, timeout: .milliseconds(20),
+            expectedReplacement: (before: "준비물", after: "- 가\n- 나"),
+            targetValue: { value }, paste: { value = "- 가 - 나"; return true }
+        )
+        #expect(result == .unconfirmed)
+        #expect(board.string(forType: .string) == "clipboard")
+    }
+
+    /// 삭제는 Backspace만 보내므로 결과를 확인하지 못해도 클립보드를 돌려놓는다.
+    @Test func clipboardComesBackAfterAnUnconfirmedDeletion() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("clipboard", forType: .string)
+        let result = await TextInserter.insert(
+            "", into: board, timeout: .milliseconds(20),
+            expectedReplacement: (before: "가 나", after: "가 "),
+            targetValue: { "가 나" }, paste: { true }
+        )
+        #expect(result == .unconfirmed)
+        #expect(board.string(forType: .string) == "clipboard")
+    }
 }

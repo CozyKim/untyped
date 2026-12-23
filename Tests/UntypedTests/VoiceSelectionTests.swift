@@ -8,7 +8,7 @@ struct VoiceSelectionTests {
     }
 
     @Test func outerWhitespaceStaysOutOfTheRange() throws {
-        let selection = try select("\n  내일 봐요 😀 \n", in: "공지\n  내일 봐요 😀 \n끝")
+        let selection = try select("\n  내일 봐요 😀 \n", in: "공지\n  내일 봐요 😀 \n끝", reported: "\n  내일 봐요 😀 \n")
         #expect(selection.selected == "내일 봐요 😀")
         let plan = try VoiceEditPlan.replacing(selection, with: #"{"replacement":"\n내일 뵙겠습니다 😀\n\n"}"#)
         #expect(plan.result == "공지\n  내일 뵙겠습니다 😀 \n끝")
@@ -55,5 +55,18 @@ struct VoiceSelectionTests {
     func answersWithoutAReplacementAreRejected(json: String) throws {
         let selection = try select("나", in: "가 나 다")
         #expect(throws: DecodingError.self) { try VoiceEditPlan.replacing(selection, with: json) }
+    }
+
+    /// 지우라는 지시는 빈 문자열로만 온다. 공백만 온 응답으로 글을 지우지 않는다.
+    @Test(arguments: [#"{"replacement":" "}"#, #"{"replacement":"\n"}"#])
+    func whitespaceOnlyReplacementDoesNotDelete(json: String) throws {
+        let selection = try select("나", in: "가 나 다")
+        #expect(throws: VoiceEditPlan.Failure.blankReplacement) { try VoiceEditPlan.replacing(selection, with: json) }
+    }
+
+    /// 글로 붙여넣으면 이미지와 첨부는 되살릴 수 없다.
+    @Test func selectionWithAnAttachmentIsRejected() {
+        #expect(throws: VoiceEditPlan.Failure.containsAttachment) { try select("그림 \u{FFFC} 참고", in: "앞 그림 \u{FFFC} 참고 뒤") }
+        #expect(throws: Never.self) { try select("뒤", in: "앞 그림 \u{FFFC} 참고 뒤") }
     }
 }

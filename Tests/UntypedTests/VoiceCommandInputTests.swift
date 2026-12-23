@@ -148,4 +148,27 @@ struct VoiceCommandInputTests {
         #expect(writes == 1)
         #expect(value == "내일 회의. 발표는 이 과장. 직접 편집")
     }
+
+    @Test func selectionIsAbsentOnlyWhenTheAppSaysSo() {
+        let range = NSRange(location: 2, length: 3)
+        let selected = VoiceCommandInput.selection(range: .value(range), text: .value("가나다"))
+        #expect(selected?.range == range && selected?.text == "가나다")
+        #expect(VoiceCommandInput.selection(range: .value(range), text: .failed)?.range == range)
+        #expect(VoiceCommandInput.selection(range: .value(NSRange(location: 2, length: 0)), text: .value("")) == nil)
+        #expect(VoiceCommandInput.selection(range: .absent, text: .absent) == nil)
+        #expect(VoiceCommandInput.selection(range: .failed, text: .value("")) == nil)
+    }
+
+    /// 읽지 못한 선택을 없는 것으로 보면 지시가 입력창 전체에 적용된다.
+    @Test func selectionThatCannotBeReadIsRejectedLater() throws {
+        for (range, text) in [
+            (VoiceCommandInput.Read<NSRange>.failed, VoiceCommandInput.Read<String>.value("가")),
+            (.failed, .failed), (.failed, .absent), (.absent, .value("가")),
+        ] {
+            let selection = try #require(VoiceCommandInput.selection(range: range, text: text))
+            #expect(throws: VoiceEditPlan.Failure.unreadableSelection) {
+                try VoiceSelection(text: "가나다", range: selection.range, reported: selection.text)
+            }
+        }
+    }
 }
