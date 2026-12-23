@@ -14,6 +14,17 @@ enum TranscriptionBackend: String, Codable, CaseIterable, Sendable {
     var refinesText: Bool { self != .appleOnly }
 }
 
+/// 앱 하나에 지정한 말투.
+struct AppTone: Codable, Equatable, Sendable {
+    var bundleID: String
+    var tone: Tone
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleID = "bundle_id"
+        case tone
+    }
+}
+
 /// 사용자 설정. ~/Library/Application Support/Untyped/config.json에서 읽고 쓴다.
 ///
 /// GUI 앱은 셸 환경변수를 물려받지 않으므로 API 키 같은 값은 환경변수로 전달할
@@ -37,6 +48,8 @@ struct AppConfig: Codable, Equatable, Sendable {
     var translateHotkey: KeyboardShortcut? = nil
     /// 번역 전용 키로 말했을 때 옮길 언어.
     var translateTarget: TranslationTarget = .english
+    /// 받아쓴 글의 말투를 맞출 앱. 없는 앱은 지금까지의 받아쓰기 그대로다.
+    var appTones: [AppTone] = []
     /// nil이면 앱의 기본 프롬프트를 쓴다. 기본값과 같은 텍스트는 저장하지 않는다 —
     /// 파일에 박아 두면 나중에 기본 프롬프트가 개선돼도 한 번도 손대지 않은 사용자가
     /// 옛 프롬프트에 묶인다.
@@ -89,6 +102,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         case literalHotkey = "literal_hotkey"
         case translateHotkey = "translate_hotkey"
         case translateTarget = "translate_target"
+        case appTones = "app_tones"
         case systemPrompt = "system_prompt"
         case includeExamples = "include_examples"
         case maxTokens = "max_tokens"
@@ -245,6 +259,11 @@ extension AppConfig {
         // 문자열이 아니거나 모르는 언어여도 파일 전체를 거부하지 않고 기본값으로 읽는다.
         translateTarget = (try? container.decodeIfPresent(TranslationTarget.self, forKey: .translateTarget))
             ?? Self.defaultConfig.translateTarget
+        // 잘못된 항목만 버린다. 같은 앱이 여러 번 나오면 첫 항목을 쓴다.
+        let tones = (try? container.decodeIfPresent([LossyAppTone].self, forKey: .appTones))?.compactMap(\.value) ?? []
+        for entry in tones where !entry.bundleID.isEmpty && !appTones.contains(where: { $0.bundleID == entry.bundleID }) {
+            appTones.append(entry)
+        }
         let rawTargetAppBundleID = try container.decodeIfPresent(String.self, forKey: .targetAppBundleID)
         targetAppBundleID = (rawTargetAppBundleID?.isEmpty ?? true) ? nil : rawTargetAppBundleID
         pressReturn = try container.decodeIfPresent(Bool.self, forKey: .pressReturn)
@@ -288,11 +307,32 @@ extension AppConfig {
 }
 
 extension AppConfig {
+    /// 말투를 지정한 앱에 받아쓸 때 쓰는 프롬프트.
+    func tonePrompt(_ tone: Tone) -> PromptSpec {
+        TonePrompt.spec(for: tone, customSystemPrompt: systemPrompt, includeExamples: includeExamples)
+    }
+
+    /// 말투를 맞출 앱을 정중하게로 더한다. 이미 있으면 고른 말투를 지키고 false를 돌려준다.
+    mutating func addTone(forApp bundleID: String) -> Bool {
+        guard !appTones.contains(where: { $0.bundleID == bundleID }) else { return false }
+        appTones.append(AppTone(bundleID: bundleID, tone: .formal))
+        return true
+    }
+
     /// 받아쓰기를 다듬을 때 쓰는 프롬프트. 직접 고친 프롬프트에도 예시는 설정이 켜져 있으면 붙인다.
     var dictationPrompt: PromptSpec {
         PromptSpec(
             system: systemPrompt ?? RefinementPrompt.defaultSystemPrompt,
             examples: includeExamples ? RefinementPrompt.examples : []
         )
+    }
+}
+
+/// 디코딩에 실패해도 던지지 않아, 배열의 나머지 항목을 계속 읽게 한다.
+private struct LossyAppTone: Decodable {
+    let value: AppTone?
+
+    init(from decoder: any Decoder) {
+        value = try? AppTone(from: decoder)
     }
 }

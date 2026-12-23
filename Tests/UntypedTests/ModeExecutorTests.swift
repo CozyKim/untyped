@@ -47,7 +47,9 @@ private func executor(
     config.voiceCommandRules.editEnabled = commands
     config.voiceCommandRules.submitEnabled = commands
     return ModeExecutor(
-        mode: ModeResolver.resolve(route: route, settings: ModeSettings(config)),
+        mode: ModeResolver.resolve(
+            context: RecordingContext(route: route, frontmostAppID: nil, targetAppID: nil), settings: ModeSettings(config)
+        ),
         refiner: llm, audioRefiner: llm, timeout: .seconds(5)
     )
 }
