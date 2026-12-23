@@ -14,6 +14,8 @@ struct VoiceEditPlan {
 
     enum Failure: Error, Equatable, LocalizedError {
         case emptyAnchor, missingAnchor, ambiguousAnchor, overlappingEdits, invalidBoundary
+        /// 선택한 글을 다시 쓸 때만 생긴다.
+        case unreadableSelection, blankSelection, unchanged
 
         var errorDescription: String? {
             switch self {
@@ -22,6 +24,9 @@ struct VoiceEditPlan {
             case .ambiguousAnchor: "같은 문구가 여러 곳에 있음 — 주변 문장을 포함해 다시 지시해주세요"
             case .overlappingEdits: "수정 범위가 겹침 — 원문 유지"
             case .invalidBoundary: "수정 범위가 글자 경계를 나눔 — 원문 유지"
+            case .unreadableSelection: "선택한 글을 정확히 읽을 수 없음 — 원문 유지"
+            case .blankSelection: "선택한 부분에 글이 없음 — 원문 유지"
+            case .unchanged: "바뀐 내용 없음 — 원문 유지"
             }
         }
     }
@@ -35,6 +40,21 @@ struct VoiceEditPlan {
         self.original = original
         self.patches = patches
         self.result = result
+    }
+
+    /// 선택한 글을 통째로 바꾼다. replacement가 빈 문자열이면 삭제이고, 없으면 해석 실패다.
+    static func replacing(_ selection: VoiceSelection, with json: String) throws -> Self {
+        struct Response: Decodable { let replacement: String }
+        let replacement = try JSONDecoder().decode(Response.self, from: Data(json.utf8)).replacement
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // 같은 글을 붙여넣으면 앱이 ⌘V를 처리하기 전에 결과 확인이 끝나 클립보드가 복원되고, 이전 클립보드
+        // 내용이 선택한 자리에 들어갈 수 있다.
+        guard replacement != selection.selected else { throw Failure.unchanged }
+        return Self(
+            original: selection.text,
+            patches: [Patch(range: selection.range, replacement: replacement)],
+            result: (selection.text as NSString).replacingCharacters(in: selection.range, with: replacement)
+        )
     }
 
     static func decode(_ json: String, original: String) throws -> Self {
