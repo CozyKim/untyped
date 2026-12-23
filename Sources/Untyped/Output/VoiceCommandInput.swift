@@ -51,14 +51,18 @@ struct VoiceCommandInput {
         guard TextInserter.exactlyMatches(plan.original, text), TextInserter.exactlyMatches(read(), text), isCurrent() else { return .changed }
         var expected = text
         var applied = false
-        for patch in plan.patches {
+        for (index, patch) in plan.patches.enumerated() {
             guard !Task.isCancelled else { return applied ? .unconfirmed : .cancelled }
             guard isCurrent(), TextInserter.exactlyMatches(read(), expected) else { return applied ? .unconfirmed : .changed }
             let result = await writeRange(patch.range, patch.replacement, expected)
             guard result == .completed else { return applied ? .unconfirmed : result }
             applied = true
             expected = (expected as NSString).replacingCharacters(in: patch.range, with: patch.replacement)
-            guard isCurrent(), TextInserter.exactlyMatches(read(), expected) else { return .unconfirmed }
+            // 뒤에 수정이 더 있으면 위치가 밀리지 않도록 정확히 같아야 한다.
+            let value = read()
+            let isLast = index == plan.patches.count - 1
+            guard isCurrent(), TextInserter.exactlyMatches(value, expected)
+                || (isLast && TextInserter.matchesIgnoringWhitespace(value, expected)) else { return .unconfirmed }
         }
         return .completed
     }

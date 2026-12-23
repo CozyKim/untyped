@@ -75,7 +75,7 @@ struct PartialPasteTests {
         #expect(board.string(forType: .string) == "clipboard")
     }
 
-    /// 앱이 줄바꿈 등을 바꿔 넣으면 기대한 값과 다르지만 붙여넣기는 이미 끝났다. 클립보드를 더 읽지 않는다.
+    /// 앱이 글자를 바꿔 넣으면 기대한 값과 다르지만 붙여넣기는 이미 끝났다. 클립보드를 더 읽지 않는다.
     @Test func clipboardComesBackWhenTheAppAltersThePastedText() async {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -84,7 +84,7 @@ struct PartialPasteTests {
         let result = await TextInserter.insert(
             "- 가\n- 나", into: board, timeout: .milliseconds(20),
             expectedReplacement: (before: "준비물", after: "- 가\n- 나"),
-            targetValue: { value }, paste: { value = "- 가 - 나"; return true }
+            targetValue: { value }, paste: { value = "• 가\n• 나"; return true }
         )
         #expect(result == .unconfirmed)
         #expect(board.string(forType: .string) == "clipboard")
@@ -102,5 +102,35 @@ struct PartialPasteTests {
         )
         #expect(result == .unconfirmed)
         #expect(board.string(forType: .string) == "clipboard")
+    }
+
+    /// 문단 편집기는 줄바꿈을 두 줄로, 한 줄 입력창은 공백으로 바꾼다. 글은 제대로 들어갔다.
+    @Test(arguments: ["앞\n\n- 가\n\n- 나 뒤", "앞 - 가 - 나 뒤"])
+    func changedLineBreaksStillCountAsInserted(pasted: String) async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("clipboard", forType: .string)
+        var value = "앞\n\n준비물 뒤"
+        let result = await TextInserter.insert(
+            "- 가\n- 나", into: board, timeout: .seconds(2),
+            expectedReplacement: (before: value, after: "앞\n\n- 가\n- 나 뒤"),
+            targetValue: { value }, paste: { value = pasted; return true }
+        )
+        #expect(result == .inserted)
+        #expect(board.string(forType: .string) == "clipboard")
+    }
+
+    /// 띄어쓰기만 고치는 수정은 바꾸기 전과도 공백만 다르다. 붙여넣기 전에 성공으로 보면 이전 클립보드가 들어간다.
+    @Test func spacingOnlyEditWaitsForThePaste() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("clipboard", forType: .string)
+        let result = await TextInserter.insert(
+            "내일 봐요", into: board, timeout: .milliseconds(500),
+            expectedReplacement: (before: "내일봐요", after: "내일 봐요"),
+            targetValue: { "내일봐요" }, paste: { true }
+        )
+        #expect(result == .unconfirmed)
+        #expect(board.string(forType: .string) == "내일 봐요")
     }
 }

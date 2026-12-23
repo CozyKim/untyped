@@ -171,4 +171,22 @@ struct VoiceCommandInputTests {
             }
         }
     }
+
+    /// 마지막 수정 뒤에는 줄바꿈이 달라져도 된다. 뒤에 수정이 더 있으면 위치가 밀리므로 멈춘다.
+    @Test func changedLineBreaksAreAcceptedOnlyAfterTheLastPatch() async throws {
+        for (edits, expected) in [
+            (#"{"edits":[{"old":"나","new":"라\n마"}]}"#, VoiceCommandInput.Result.completed),
+            (#"{"edits":[{"old":"가","new":"바"},{"old":"나","new":"라\n마"}]}"#, .unconfirmed),
+        ] {
+            var value: String? = "가. 나. 다."
+            var writes = 0
+            let input = VoiceCommandInput(text: value, isCurrent: { true }, read: { value }, writeRange: { range, replacement, before in
+                writes += 1
+                value = (before as NSString).replacingCharacters(in: range, with: replacement).replacingOccurrences(of: "\n", with: "\n\n")
+                return .completed
+            }, postReturn: { false })
+            #expect(await input.apply(try VoiceEditPlan.decode(edits, original: "가. 나. 다.")) == expected)
+            #expect(writes == 1)
+        }
+    }
 }

@@ -18,6 +18,8 @@ enum TextInserter {
     static let focusTimeout: Duration = .seconds(3)
     /// 수신 검증이 아닌 이벤트 처리 여유. 다음 전송이 클립보드를 즉시 덮어쓰지 않게 한다.
     static let pasteSettleDelay: Duration = .milliseconds(200)
+    /// 공백만 다르게 들어간 글을 받아들이기 전에 정확한 값을 기다리는 시간.
+    private static let alteredTextGrace: Duration = .milliseconds(300)
     @MainActor private static var busy = false
 
     static var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
@@ -225,6 +227,7 @@ enum TextInserter {
                 }
             }
             let deadline = ContinuousClock.now + timeout
+            var alteredSince: ContinuousClock.Instant?
             while true {
                 guard !Task.isCancelled else { return report(.cancelled) }
                 let focus = hasFocus()
@@ -233,6 +236,16 @@ enum TextInserter {
                 if focus == true, exactlyMatches(targetValue(), expectedReplacement.after), hasFocus() == true {
                     guard pasteboard.changeCount == ownedCount else { return report(.clipboardChanged) }
                     return report(.inserted)
+                }
+                // 문단 편집기나 한 줄 입력창은 붙여넣은 줄바꿈을 다르게 바꾼다. 정확한 값이 늦게 보고될 수 있어 잠시 더
+                // 본다. 바꾸기 전 값과 같으면 아직 붙여넣지 않은 것이다.
+                if focus == true, let value = targetValue(), !exactlyMatches(value, expectedReplacement.before),
+                   matchesIgnoringWhitespace(value, expectedReplacement.after) {
+                    let since = alteredSince ?? .now
+                    alteredSince = since
+                    if ContinuousClock.now - since >= alteredTextGrace { return report(.inserted) }
+                } else {
+                    alteredSince = nil
                 }
                 guard ContinuousClock.now < deadline else { return report(.unconfirmed) }
                 do { try await Task.sleep(for: .milliseconds(10)) }
@@ -259,6 +272,12 @@ enum TextInserter {
     static func exactlyMatches(_ actual: String?, _ expected: String) -> Bool {
         guard let actual else { return false }
         return actual.utf16.elementsEqual(expected.utf16)
+    }
+
+    /// 공백과 줄바꿈의 종류나 개수만 다른지.
+    static func matchesIgnoringWhitespace(_ actual: String?, _ expected: String) -> Bool {
+        guard let actual else { return false }
+        return actual.filter { !$0.isWhitespace } == expected.filter { !$0.isWhitespace }
     }
 
     static func postReplacement(deleting: Bool) -> Bool {
