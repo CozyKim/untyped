@@ -159,11 +159,13 @@ struct VoiceCommandInputTests {
         #expect(VoiceCommandInput.selection(range: .failed, text: .value("")) == nil)
     }
 
-    /// 읽지 못한 선택을 없는 것으로 보면 지시가 입력창 전체에 적용된다.
+    /// 읽지 못한 선택을 없는 것으로 보면 지시가 입력창 전체에 적용된다. 위치만 읽지 못했으면 글로 찾는다.
     @Test func selectionThatCannotBeReadIsRejectedLater() throws {
+        let known = try #require(VoiceCommandInput.selection(range: .failed, text: .value(" 나")))
+        #expect(try VoiceSelection(text: "가 나", range: known.range, reported: known.text).range == NSRange(location: 2, length: 1))
         for (range, text) in [
-            (VoiceCommandInput.Read<NSRange>.failed, VoiceCommandInput.Read<String>.value("가")),
-            (.failed, .failed), (.failed, .absent), (.absent, .value("가")),
+            (VoiceCommandInput.Read<NSRange>.failed, VoiceCommandInput.Read<String>.value("없는 글")),
+            (.failed, .failed), (.failed, .absent), (.absent, .value("없는 글")),
         ] {
             let selection = try #require(VoiceCommandInput.selection(range: range, text: text))
             #expect(throws: VoiceEditPlan.Failure.unreadableSelection) {

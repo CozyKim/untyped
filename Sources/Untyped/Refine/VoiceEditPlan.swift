@@ -37,8 +37,11 @@ struct VoiceEditPlan {
     /// 원문 기준, 뒤에서부터 적용할 최소 범위들.
     let patches: [Patch]
     let result: String
+    /// 선택한 글을 바꾸는 계획이면 그 선택. 이때는 범위를 새로 선택하지 않고 화면의 선택에 붙여넣는다.
+    let selection: VoiceSelection?
 
-    private init(original: String, patches: [Patch], result: String) {
+    private init(original: String, patches: [Patch], result: String, selection: VoiceSelection? = nil) {
+        self.selection = selection
         self.original = original
         self.patches = patches
         self.result = result
@@ -57,7 +60,8 @@ struct VoiceEditPlan {
         return Self(
             original: selection.text,
             patches: [Patch(range: selection.range, replacement: replacement)],
-            result: (selection.text as NSString).replacingCharacters(in: selection.range, with: replacement)
+            result: (selection.text as NSString).replacingCharacters(in: selection.range, with: replacement),
+            selection: selection
         )
     }
 

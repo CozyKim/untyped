@@ -27,6 +27,8 @@ struct VoiceCommandInput {
     /// 키를 누른 순간 선택한 범위와 앱이 알려 준 선택 문자열. 선택이 없거나 앱이 알려 주지 않으면 nil이다.
     /// 범위가 글과 맞는지는 VoiceSelection이 검사한다.
     var selection: (range: NSRange, text: String?)? = nil
+    /// 화면에서 선택된 자리에 붙여넣는다. 두 번째 값은 바뀐 뒤의 입력창 전체다.
+    var writeSelection: (String, String) async -> Result = { _, _ in .unavailable }
 
     /// Electron 등은 선택을 적용한 뒤 AX 캐시가 늦게 갱신될 수 있다.
     static func waitForSelection(
@@ -49,6 +51,11 @@ struct VoiceCommandInput {
         guard isCurrent() else { return .changed }
         guard let text else { return .unavailable }
         guard TextInserter.exactlyMatches(plan.original, text), TextInserter.exactlyMatches(read(), text), isCurrent() else { return .changed }
+        if let selection = plan.selection, let patch = plan.patches.first {
+            let result = await writeSelection(selection.leading + patch.replacement + selection.trailing, plan.result)
+            guard result == .completed else { return result }
+            return isCurrent() && TextInserter.matchesIgnoringWhitespace(read(), plan.result) ? .completed : .unconfirmed
+        }
         var expected = text
         var applied = false
         for (index, patch) in plan.patches.enumerated() {
@@ -108,25 +115,62 @@ struct VoiceCommandInput {
         func value() -> String? { attribute(element, kAXValueAttribute) as? String }
         var diagnostic: String?
         let text = transient ? nil : value()
+        let picked = readsSelection && text != nil ? currentSelection(element) : nil
+        var stage = ""
+
+        /// 선택을 확인하고 붙여넣은 뒤 결과를 확인한다. 선택할 수 없는 입력창은 고칠 수도 없다고 본다.
+        func write(
+            _ replacement: String, before: String, after: String, name: String,
+            select: () async -> Bool, isSelected: () -> Bool
+        ) async -> Result {
+            guard !transient else { return .unavailable }
+            var posted = false
+            stage = "범위 선택 전"
+            let result = await TextInserter.insert(
+                replacement, into: .general,
+                expectedReplacement: (before: before, after: after),
+                prepare: {
+                    var settable = DarwinBoolean(false)
+                    let capability = AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &settable)
+                    stage = "선택 지원 \(capability.rawValue)/\(settable.boolValue)"
+                    guard capability == .success, settable.boolValue, TextInserter.exactlyMatches(value(), before),
+                          matchesFocus(recipient, element: element) else { return false }
+                    return await select()
+                },
+                hasFocus: {
+                    guard matchesFocus(recipient, element: element) else { stage = "선택 뒤 포커스 불일치"; return false }
+                    if posted { return true }
+                    guard TextInserter.exactlyMatches(value(), before) else { stage = "선택 뒤 본문 변경"; return false }
+                    guard isSelected() else { stage = "선택 뒤 범위 변경"; return false }
+                    return true
+                },
+                targetValue: { value() },
+                onDiagnostic: { diagnostic = "\(name) · \($0) · \(stage)" },
+                paste: {
+                    stage = "붙여넣기 직전 검사"
+                    guard matchesFocus(recipient, element: element), TextInserter.exactlyMatches(value(), before),
+                          isSelected() else { return false }
+                    posted = TextInserter.postReplacement(deleting: replacement.isEmpty)
+                    stage = "키 게시 \(posted)"
+                    return posted
+                }
+            )
+            switch result {
+            case .inserted: return .completed
+            case .notReady, .writeFailed, .eventFailed: return .unavailable
+            case .cancelled: return posted ? .unconfirmed : .cancelled
+            case .unconfirmed, .posted, .clipboardChanged: return .unconfirmed
+            }
+        }
         return Self(
             text: text,
             isCurrent: { matchesFocus(recipient, element: element) },
             read: { transient ? nil : value() },
             writeRange: { range, replacement, expected in
-                guard !transient else { return .unavailable }
-                var posted = false
-                var stage = "범위 선택 전"
-                let after = (expected as NSString).replacingCharacters(in: range, with: replacement)
-                let result = await TextInserter.insert(
-                    replacement, into: .general,
-                    expectedReplacement: (before: expected, after: after),
-                    prepare: {
-                        var settable = DarwinBoolean(false)
-                        let capability = AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &settable)
-                        stage = "선택 지원 \(capability.rawValue)/\(settable.boolValue)"
-                        guard capability == .success,
-                              settable.boolValue, TextInserter.exactlyMatches(value(), expected),
-                              matchesFocus(recipient, element: element) else { return false }
+                await write(
+                    replacement, before: expected,
+                    after: (expected as NSString).replacingCharacters(in: range, with: replacement), name: "부분 수정",
+                    select: {
                         var selection = CFRange(location: range.location, length: range.length)
                         guard let selectionValue = AXValueCreate(.cfRange, &selection) else { return false }
                         let changed = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectionValue)
@@ -141,30 +185,8 @@ struct VoiceCommandInput {
                         stage = "선택 확인 \(ready) · \((ContinuousClock.now - startedAt).tenths)초"
                         return ready
                     },
-                    hasFocus: {
-                        guard matchesFocus(recipient, element: element) else { stage = "선택 뒤 포커스 불일치"; return false }
-                        if posted { return true }
-                        guard TextInserter.exactlyMatches(value(), expected) else { stage = "선택 뒤 본문 변경"; return false }
-                        guard selectionMatches(element, range: range) else { stage = "선택 뒤 범위 변경"; return false }
-                        return true
-                    },
-                    targetValue: { value() },
-                    onDiagnostic: { diagnostic = "부분 수정 · \($0) · \(stage)" },
-                    paste: {
-                        stage = "붙여넣기 직전 검사"
-                        guard matchesFocus(recipient, element: element), TextInserter.exactlyMatches(value(), expected),
-                              selectionMatches(element, range: range) else { return false }
-                        posted = TextInserter.postReplacement(deleting: replacement.isEmpty)
-                        stage = "키 게시 \(posted)"
-                        return posted
-                    }
+                    isSelected: { selectionMatches(element, range: range) }
                 )
-                switch result {
-                case .inserted: return .completed
-                case .notReady, .writeFailed, .eventFailed: return .unavailable
-                case .cancelled: return posted ? .unconfirmed : .cancelled
-                case .unconfirmed, .posted, .clipboardChanged: return .unconfirmed
-                }
             },
             postReturn: {
                 let source = CGEventSource(stateID: .combinedSessionState)
@@ -176,14 +198,27 @@ struct VoiceCommandInput {
                 return true
             },
             failureReason: { diagnostic },
-            selection: readsSelection && text != nil ? currentSelection(element) : nil
+            selection: picked,
+            writeSelection: { replacement, after in
+                guard let text, let picked else { return .unavailable }
+                // 위치를 다시 지정하면 Chromium에서 어긋난다. 키를 누를 때의 선택이 그대로인지만 확인한다.
+                let isSelected = {
+                    guard let now = currentSelection(element) else { return false }
+                    return now.text == picked.text && (now.range == picked.range || picked.range.location == NSNotFound)
+                }
+                return await write(
+                    replacement, before: text, after: after, name: "선택한 글 수정",
+                    select: { stage = "선택 유지 \(isSelected())"; return isSelected() }, isSelected: isSelected
+                )
+            }
         )
     }
 
     /// 접근성 조회 결과. absent는 앱이 그 값이 없다고 답한 것이고, failed는 답을 받지 못한 것이다.
     enum Read<Value> { case value(Value), absent, failed }
 
-    /// 읽지 못한 선택을 없는 것으로 보면 지시가 입력창 전체에 적용된다. 그때는 VoiceSelection이 거부할 범위를 돌려준다.
+    /// 읽지 못한 선택을 없는 것으로 보면 지시가 입력창 전체에 적용된다. 위치를 모르면 NSNotFound로 두고, 글도 모르면
+    /// VoiceSelection이 거부한다.
     static func selection(range: Read<NSRange>, text: Read<String>) -> (range: NSRange, text: String?)? {
         let unreadable = NSRange(location: NSNotFound, length: 0)
         switch (range, text) {

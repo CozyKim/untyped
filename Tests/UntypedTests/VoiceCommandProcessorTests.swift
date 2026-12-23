@@ -28,10 +28,13 @@ private final class Field {
     var value: String
     var writes = 0
     private let selection: (range: NSRange, text: String?)
+    private let actual: NSRange
 
-    init(_ text: String, selecting part: String, reported: String? = nil) {
+    /// offset은 앱이 알려 준 위치. 주지 않으면 실제 위치다.
+    init(_ text: String, selecting part: String, reported: String? = nil, offset: Int? = nil) {
         value = text
-        selection = ((text as NSString).range(of: part), reported)
+        actual = (text as NSString).range(of: part)
+        selection = (NSRange(location: offset ?? actual.location, length: actual.length), reported)
     }
 
     var input: VoiceCommandInput {
@@ -39,7 +42,12 @@ private final class Field {
             self.writes += 1
             self.value = (expected as NSString).replacingCharacters(in: range, with: replacement)
             return .completed
-        }, postReturn: { Issue.record("수정 중 Enter 금지"); return true }, selection: selection)
+        }, postReturn: { Issue.record("수정 중 Enter 금지"); return true }, selection: selection, writeSelection: { replacement, _ in
+            // 화면에서 선택된 자리에 붙는다. 앱이 알려 준 위치와는 상관없다.
+            self.writes += 1
+            self.value = (self.value as NSString).replacingCharacters(in: self.actual, with: replacement)
+            return .completed
+        })
     }
 }
 
@@ -221,7 +229,7 @@ struct VoiceCommandProcessorTests {
         var moved = field.input
         moved = VoiceCommandInput(
             text: moved.text, isCurrent: { false }, read: moved.read, writeRange: moved.writeRange,
-            postReturn: moved.postReturn, selection: captured.selection
+            postReturn: moved.postReturn, selection: captured.selection, writeSelection: moved.writeSelection
         )
         for input in [captured, moved] {
             let result = await VoiceCommandProcessor.run(.rewrite("정중하게"), input: input, edit: { _, _ in .failed(.noRefiner) }) { _, _ in
@@ -230,5 +238,16 @@ struct VoiceCommandProcessorTests {
             #expect(result == .failed(VoiceCommandInput.Result.changed.notice))
         }
         #expect(field.writes == 0)
+    }
+
+    @Test func rewritePastesOverTheLiveSelectionWithItsOuterWhitespace() async {
+        let field = Field("첫 줄\n둘째 줄 \n끝", selecting: "둘째 줄 ", reported: "둘째 줄 ", offset: 3)
+        let result = await rewrite("바꿔", in: field) { selection, _ in
+            #expect(selection.selected == "둘째 줄")
+            return .text(#"{"replacement":"새 줄"}"#)
+        }
+        #expect(result == .edited("첫 줄\n새 줄 \n끝"))
+        #expect(field.value == "첫 줄\n새 줄 \n끝")
+        #expect(field.writes == 1)
     }
 }

@@ -41,7 +41,7 @@ struct VoiceSelectionTests {
             try VoiceSelection(text: "가😀나", range: NSRange(location: 1, length: 1), reported: nil)
         }
         #expect(throws: VoiceEditPlan.Failure.blankSelection) { try select(" \n ", in: "가 \n 나") }
-        #expect(throws: VoiceEditPlan.Failure.unreadableSelection) { try select("나", in: "가나다", reported: "다") }
+        #expect(throws: VoiceEditPlan.Failure.unreadableSelection) { try select("나", in: "가나다", reported: "라") }
     }
 
     @Test func sameTextIsReportedInsteadOfPasted() throws {
@@ -68,5 +68,29 @@ struct VoiceSelectionTests {
     @Test func selectionWithAnAttachmentIsRejected() {
         #expect(throws: VoiceEditPlan.Failure.containsAttachment) { try select("그림 \u{FFFC} 참고", in: "앞 그림 \u{FFFC} 참고 뒤") }
         #expect(throws: Never.self) { try select("뒤", in: "앞 그림 \u{FFFC} 참고 뒤") }
+    }
+
+    /// Chromium은 편집기의 선택 위치를 셀 때 줄바꿈을 빼먹는다. 앱이 알려 준 글이 실제 선택이므로 그 글을 찾는다.
+    @Test func reportedTextIsFoundWhenTheOffsetSkipsLineBreaks() throws {
+        let text = "첫 줄 😀\n둘째 줄은 이것입니다.\n넷째 줄 끝"
+        let selection = try VoiceSelection(text: text, range: NSRange(location: 6, length: 12), reported: "둘째 줄은 이것입니다.")
+        #expect(selection.range == NSRange(location: 7, length: 12))
+        #expect(selection.selected == "둘째 줄은 이것입니다.")
+        #expect(try VoiceEditPlan.replacing(selection, with: #"{"replacement":"바뀜"}"#).result == "첫 줄 😀\n바뀜\n넷째 줄 끝")
+    }
+
+    @Test func repeatedTextIsMatchedByItsOffset() throws {
+        for (offset, index) in [(0, 0), (2, 3), (4, 6)] {
+            let selection = try VoiceSelection(text: "네.\n네.\n네.", range: NSRange(location: offset, length: 2), reported: "네.")
+            #expect(selection.range == NSRange(location: index, length: 2))
+        }
+    }
+
+    /// 문단 사이의 줄바꿈 개수는 전체 값과 선택 문자열이 다를 수 있다. 모델에는 선택한 그대로 보낸다.
+    @Test func lineBreaksMayDifferBetweenTheFieldAndTheSelection() throws {
+        let selection = try VoiceSelection(text: "가 나\n다 라", range: NSRange(location: 2, length: 3), reported: " 나\n\n다 ")
+        #expect(selection.selected == "나\n\n다")
+        #expect(selection.range == NSRange(location: 2, length: 3))
+        #expect(selection.leading == " " && selection.trailing == " ")
     }
 }
