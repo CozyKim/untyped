@@ -75,22 +75,23 @@ struct VoiceCommandInput {
     /// 버튼이나 웹페이지도 원래 포커스의 기준으로 보존한다. 텍스트 접근은 하지 않는다.
     static func captureFocus() -> (() -> Bool)? {
         guard TextInserter.hasAccessibilityPermission,
-              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let element = focusedElement(pid: pid) else { return nil }
-        return { matchesFocus(pid: pid, element: element) }
+              let recipient = KeyboardRecipient.current(),
+              let element = focusedElement(pid: recipient.pid) else { return nil }
+        return { matchesFocus(recipient, element: element) }
     }
 
-    private static func matchesFocus(pid: pid_t, element: AXUIElement) -> Bool {
-        guard TargetApp.keyboardFocusState(pid: pid) == true,
-              let current = focusedElement(pid: pid) else { return false }
+    private static func matchesFocus(_ recipient: KeyboardRecipient, element: AXUIElement) -> Bool {
+        guard TargetApp.readFocus(of: recipient).state == true,
+              let current = focusedElement(pid: recipient.pid) else { return false }
         return CFEqual(element, current)
     }
 
+    /// pid를 주면 곧 앞으로 가져올 앱의 입력창을, 안 주면 지금 키보드를 받는 입력창을 고정한다.
     /// 선택은 AI 수정 키만 쓰므로 필요할 때만 읽는다. 앱이 느리면 조회마다 최대 0.1초가 걸린다.
     static func capture(pid: pid_t? = nil, readsSelection: Bool = false) -> Self? {
         guard TextInserter.hasAccessibilityPermission,
-              let pid = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let element = focusedElement(pid: pid)
+              let recipient = pid.map({ KeyboardRecipient(pid: $0, isPanel: false) }) ?? KeyboardRecipient.current(),
+              let element = focusedElement(pid: recipient.pid)
         else { return nil }
         let role = attribute(element, kAXRoleAttribute) as? String
         // 보안 입력창 및 임의의 버튼/웹 영역에는 Return도 보내지 않는다.
@@ -105,7 +106,7 @@ struct VoiceCommandInput {
         let text = transient ? nil : value()
         return Self(
             text: text,
-            isCurrent: { matchesFocus(pid: pid, element: element) },
+            isCurrent: { matchesFocus(recipient, element: element) },
             read: { transient ? nil : value() },
             writeRange: { range, replacement, expected in
                 guard !transient else { return .unavailable }
@@ -121,7 +122,7 @@ struct VoiceCommandInput {
                         stage = "선택 지원 \(capability.rawValue)/\(settable.boolValue)"
                         guard capability == .success,
                               settable.boolValue, TextInserter.exactlyMatches(value(), expected),
-                              matchesFocus(pid: pid, element: element) else { return false }
+                              matchesFocus(recipient, element: element) else { return false }
                         var selection = CFRange(location: range.location, length: range.length)
                         guard let selectionValue = AXValueCreate(.cfRange, &selection) else { return false }
                         let changed = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectionValue)
@@ -129,7 +130,7 @@ struct VoiceCommandInput {
                         guard changed == .success else { return false }
                         let startedAt = ContinuousClock.now
                         let ready = await waitForSelection(
-                            isCurrent: { matchesFocus(pid: pid, element: element) },
+                            isCurrent: { matchesFocus(recipient, element: element) },
                             hasExpectedText: { TextInserter.exactlyMatches(value(), expected) },
                             matchesSelection: { selectionMatches(element, range: range) }
                         )
@@ -137,7 +138,7 @@ struct VoiceCommandInput {
                         return ready
                     },
                     hasFocus: {
-                        guard matchesFocus(pid: pid, element: element) else { stage = "선택 뒤 포커스 불일치"; return false }
+                        guard matchesFocus(recipient, element: element) else { stage = "선택 뒤 포커스 불일치"; return false }
                         if posted { return true }
                         guard TextInserter.exactlyMatches(value(), expected) else { stage = "선택 뒤 본문 변경"; return false }
                         guard selectionMatches(element, range: range) else { stage = "선택 뒤 범위 변경"; return false }
@@ -147,7 +148,7 @@ struct VoiceCommandInput {
                     onDiagnostic: { diagnostic = "부분 수정 · \($0) · \(stage)" },
                     paste: {
                         stage = "붙여넣기 직전 검사"
-                        guard matchesFocus(pid: pid, element: element), TextInserter.exactlyMatches(value(), expected),
+                        guard matchesFocus(recipient, element: element), TextInserter.exactlyMatches(value(), expected),
                               selectionMatches(element, range: range) else { return false }
                         posted = TextInserter.postReplacement(deleting: replacement.isEmpty)
                         stage = "키 게시 \(posted)"

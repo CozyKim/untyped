@@ -114,7 +114,7 @@ Settings → **전용 녹음 단축키** offers optional **AI 수정** (edit), *
 <a name="rewrite-selection"></a>
 **Rewriting selected text.** Select text in an input field, hold the **AI 수정** key and say what to do with it: “더 정중하게” (more polite), “영어로 번역해줘” (translate to English), “목록으로 바꿔줘” (make it a list), “이거 지워줘” (delete this). `AI 수정 · 선택한 글` shows under the waveform while listening. Without a selection the key makes partial edits as described above, and the spoken “수정, …” command never looks at the selection. The whole field is sent as context, but only the selected range changes, and its leading and trailing whitespace stays as it was. The original text is kept, with a notice, if the request fails, times out or is truncated, if the field changes meanwhile, if the selection reported by the app does not match the field's text, or if it contains an image or attachment. The result is plain text, so bold, links and other formatting in the selection are lost. The time limit grows by 0.02 s per selected character. A result longer than *최대 출력 토큰* is rejected; the default of 900 is roughly 1,600 Korean characters.
 
-Settings → **앱별 말투** sets a tone per app: **정중하게** ends sentences in “-습니다”, **편하게** in “-어요”. The app in front when the key goes down decides the tone; send-to-app uses the target app's. The tone name shows under the waveform while listening. Apps not in the list are left as they are, and editing and translation ignore tones. The LLM applies the tone while refining, so it has no effect with Apple STT alone or when the raw transcript is inserted after a failure.
+Settings → **앱별 말투** sets a tone per app: **정중하게** ends sentences in “-습니다”, **편하게** in “-어요”. The app receiving the keyboard when the key goes down decides the tone; send-to-app uses the target app's. The tone name shows under the waveform while listening. Apps not in the list are left as they are, and editing and translation ignore tones. The LLM applies the tone while refining, so it has no effect with Apple STT alone or when the raw transcript is inserted after a failure.
 
 All five recording keys support a standalone modifier or a modifier/key chord (e.g. ⌘⇧E for edit and ⌘⇧D for literal dictation). Click **키 입력** and press the actual shortcut; a single modifier is captured on release with its left/right identity. Escape, Cancel or leaving Settings preserves the old value. Runtime recording shortcuts are suspended during capture and restored afterward. Click Save to persist the new binding. Chord key events are consumed, not typed into the focused app. Hold/tap-to-toggle works as with the existing key. Modifier-only combinations such as left Shift + right Command preserve each physical side and can coexist with contained standalone bindings; the more specific combination takes over a provisional held recording without starting a second microphone. Failed target-app promotions discard the provisional recording instead of inserting into the original field. Duplicate shortcuts and standalone-modifier/ordinary-key-chord overlaps are rejected: with a bare right Option binding, use chords without Option or change that bare binding to a chord. Ambiguous edit/submit phrases are also rejected. Command rules, shortcuts and prompts saved during a recording take effect from the next recording, preserving the initiating key's release. Old modifier-string configuration remains compatible; chords are encoded as objects containing `key` and `modifiers`.
 
@@ -167,6 +167,23 @@ STT : 어 내일 아침에 회의 자료를 보내드릴게요 아니 오늘 저
 ```
 
 The `입력:` line records the destination and send result in the same entry. `전송 완료` means the paste event and any configured Return event were posted; the app does not check whether the recipient accepted the text. Permission, activation, pre-paste focus, clipboard ownership, key event failures, and cancellation are still reported. Open it through Settings → **로그 파일 보기…**. Turning off dictation logging also disables these diagnostics.
+
+The `환경:` line under it records the values that decision was based on. Voice commands that fail also get one. It holds app IDs and element kinds only; field contents and window titles are never read.
+
+```
+입력: 현재 앱 · 게시 전 중단 · 텍스트 또는 활성화·포커스 확인 실패 · ⌘V 게시 전 · 녹음을 시작할 때와 다른 패널이 키보드를 쥠
+환경: 앞 앱 dev.herdr.app · 키보드 at.studio.AsideBrowser(AXTextArea) · 요소 AXWindow/AXStandardWindow
+```
+
+| Field | Meaning |
+|---|---|
+| `앞 앱` | The app macOS considers frontmost. If `보내려던 앱` is also present, the frontmost app changed along the way |
+| `키보드` | The app actually receiving keystrokes. Anything other than `같은 앱` (same app) means another app's floating panel holds the keyboard; `(패널)` means the text was sent to that panel |
+| `키보드 앱 조회 실패(code)` · `AXFocused` | The AX error from the system-wide query, and the element's own focus value used instead |
+| `요소` | The kind of element focused in the app the text was meant for. If the log says `전송 완료` but no text appeared, check whether this was a text field (`AXTextArea`, `AXTextField`). Some apps, such as terminals, report only a window |
+| `눌린 키` · `보안 입력 켜짐` | Modifier keys held at the moment of pasting, and secure input. Only written when present |
+
+Text also goes into floating panels that take the keyboard without becoming the frontmost app, such as Ghostty's quick terminal. The panel must belong to the app that held the keyboard when recording started; if a different panel took it during refinement, nothing is inserted. Voice commands and per-app tones follow the panel too.
 
 Ordinary text fields and terminals/TUIs use the same send path, without receipt polling or timeout warnings. After pasting, the app allows 0.2 seconds for event handling before posting any configured Return. Send-to-app returns to the original app after sending. Dictated text stays on the clipboard so a delayed paste reads the new text. The original clipboard is restored only on a pre-paste failure; text is never resent automatically. Contextual partial edits are the explicit exception: they verify the exact expected field value before applying another range and restore the clipboard after confirmation.
 
@@ -242,6 +259,8 @@ Sources/Untyped/
               MultipartChatMessage.swift  chat message whose content is a string or `input_audio`/`text` parts
   Output/     TextInserter.swift       clipboard write → ⌘V → optional Return (restore only on pre-paste failure)
               TargetApp.swift          activate the configured app → TextInserter → return to the previous app
+              KeyboardRecipient.swift  the app receiving keystrokes: frontmost app or floating panel
+              FocusReading.swift       values behind the focus check and the 환경 log line
 ```
 
 Dependencies point one way: `App → Core → { Input, Transcribe, Refine, Output }`. Leaf modules do not know each other; `Coordinator` knows all of them. The state machine (`reduce`) takes the clock as an argument, so it is tested deterministically. Requests use `temperature: 0`. Only the rewrite request adds `chat_template_kwargs: {"enable_thinking": false}`, so the model does not think at length before answering; if the server rejects it with HTTP 400 or 422, the request is sent once more without the field.

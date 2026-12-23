@@ -40,6 +40,8 @@ final class Coordinator {
     /// 규칙은 다음 녹음부터 적용된다. 서버·모델·제한 시간·Return은 여기 없고 녹음을 마친 뒤 config에서 읽는다.
     private var captureSettings: ModeSettings
     private var captureMode: RecordingMode
+    /// 이번 녹음을 시작할 때 키보드를 쥔 앱. 떠 있는 패널에서 시작했으면 그 패널에만 넣는다.
+    private var captureRecipient: KeyboardRecipient?
     private var commandInput: VoiceCommandInput?
     private var commandOrigin: NSRunningApplication?
     private var commandOriginHasFocus: (() -> Bool)?
@@ -255,10 +257,11 @@ final class Coordinator {
 
     /// 키를 이어받을 때도 부른다. 그때는 captureSettings를 새로 찍지 않아 처음 녹음의 설정을 유지한다.
     private func configureCaptureIntent(_ route: RecordingRoute) {
+        captureRecipient = KeyboardRecipient.current()
         // AI 수정은 선택한 글이 있는지에 따라 할 일이 달라지므로 입력창을 먼저 읽는다.
         let editInput = route == .edit ? VoiceCommandInput.capture(readsSelection: true) : nil
         let context = RecordingContext(
-            route: route, frontmostAppID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            route: route, frontmostAppID: captureRecipient?.bundleID,
             targetAppID: config.targetAppBundleID, hasSelection: editInput?.selection != nil
         )
         captureMode = ModeResolver.resolve(context: context, settings: captureSettings)
@@ -429,23 +432,27 @@ final class Coordinator {
                 }
                 let entry = DictationLog.entry(
                     raw: raw, outcome: outcome, recorded: recorded, at: loggedAt, cause: cause,
-                    timing: execution.timing, insertion: "\(insertionTarget) · \(delivery.diagnostic)", mode: mode.label
+                    timing: execution.timing, insertion: "\(insertionTarget) · \(delivery.diagnostic)",
+                    environment: delivery.environment, mode: mode.label
                 )
                 appendLog(entry, to: url)
             }
         }
     }
 
-    /// 결과를 입력창에 넣는다. failure는 사용자에게 알릴 문구로 넣었으면 nil이고, diagnostic은 로그용이다.
+    /// 결과를 입력창에 넣는다. failure는 사용자에게 알릴 문구로 넣었으면 nil이고, diagnostic과 environment는
+    /// 로그용이다. environment는 포커스를 확인할 수 없었으면 nil이다.
     private func deliver(
         _ text: String, to destination: InsertDestination, pressReturn: Bool
-    ) async -> (failure: String?, diagnostic: String) {
+    ) async -> (failure: String?, diagnostic: String, environment: String?) {
         var failure: String?
         var diagnostic = ""
+        var environment: String?
         switch destination {
         case .frontmost:
             let result = await TextInserter.insert(
-                text, pressReturn: pressReturn, onDiagnostic: { diagnostic = $0 }
+                text, pressReturn: pressReturn, startedWith: captureRecipient,
+                onDiagnostic: { diagnostic = $0 }, onEnvironment: { environment = $0 }
             )
             if result != .posted {
                 failure = "전송을 완료하지 못함 — 입력창과 클립보드를 확인하세요"
@@ -456,7 +463,7 @@ final class Coordinator {
             if let bundleID = config.targetAppBundleID {
                 result = await TargetApp.send(
                     text, toAppWithBundleID: bundleID, pressReturn: pressReturn,
-                    onDiagnostic: { diagnostic = $0 }
+                    onDiagnostic: { diagnostic = $0 }, onEnvironment: { environment = $0 }
                 )
             } else {
                 result = .notRunning
@@ -468,7 +475,7 @@ final class Coordinator {
                 failure = "\(targetAppName) 앱에 넣을 수 없음 — 삽입 안 함"
             }
         }
-        return (failure, diagnostic)
+        return (failure, diagnostic, environment)
     }
 
     /// 명령에는 일반 받아쓰기의 삽입/자동 Return 경로를 사용하지 않는다.
@@ -528,6 +535,8 @@ final class Coordinator {
             }
         }
         let loggedAt = Date()
+        var environment: String?
+        if shouldLog, case .failed = result { environment = FocusReading.currentLine() }
         reset()
         overlay.showNotice(result.notice)
         if shouldLog, let url = DictationLog.fileURL {
@@ -546,7 +555,7 @@ final class Coordinator {
             case .failed(let reason):
                 entry = DictationLog.failureEntry(
                     label: "음성 명령 중단", recorded: recorded, at: loggedAt,
-                    cause: reason, timing: completeTiming, mode: mode
+                    cause: reason, timing: completeTiming, environment: environment, mode: mode
                 )
             }
             appendLog(entry, to: url)
@@ -593,6 +602,7 @@ final class Coordinator {
     }
 
     private func reset() {
+        captureRecipient = nil
         commandInput = nil
         commandOrigin = nil
         commandOriginHasFocus = nil
