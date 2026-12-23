@@ -24,6 +24,9 @@ struct VoiceCommandInput {
     let writeRange: (NSRange, String, String) async -> Result
     let postReturn: () -> Bool
     var failureReason: () -> String? = { nil }
+    /// 키를 누른 순간 선택한 범위와 앱이 알려 준 선택 문자열. 선택이 없거나 앱이 알려 주지 않으면 nil이다.
+    /// 범위가 글과 맞는지는 VoiceSelection이 검사한다.
+    var selection: (range: NSRange, text: String?)? = nil
 
     /// Electron 등은 선택을 적용한 뒤 AX 캐시가 늦게 갱신될 수 있다.
     static func waitForSelection(
@@ -98,8 +101,9 @@ struct VoiceCommandInput {
         )
         func value() -> String? { attribute(element, kAXValueAttribute) as? String }
         var diagnostic: String?
+        let text = transient ? nil : value()
         return Self(
-            text: transient ? nil : value(),
+            text: text,
             isCurrent: { matchesFocus(pid: pid, element: element) },
             read: { transient ? nil : value() },
             writeRange: { range, replacement, expected in
@@ -165,16 +169,26 @@ struct VoiceCommandInput {
                 down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
                 return true
             },
-            failureReason: { diagnostic }
+            failureReason: { diagnostic },
+            selection: text == nil ? nil : currentSelection(element)
         )
     }
 
+    private static func currentSelection(_ element: AXUIElement) -> (range: NSRange, text: String?)? {
+        guard let range = selectedRange(element), range.length > 0 else { return nil }
+        return (range, attribute(element, kAXSelectedTextAttribute) as? String)
+    }
+
     private static func selectionMatches(_ element: AXUIElement, range: NSRange) -> Bool {
+        selectedRange(element) == range
+    }
+
+    private static func selectedRange(_ element: AXUIElement) -> NSRange? {
         guard let value = attribute(element, kAXSelectedTextRangeAttribute),
-              CFGetTypeID(value) == AXValueGetTypeID() else { return false }
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var selected = CFRange()
-        return AXValueGetValue(value as! AXValue, .cfRange, &selected)
-            && selected.location == range.location && selected.length == range.length
+        guard AXValueGetValue(value as! AXValue, .cfRange, &selected) else { return nil }
+        return NSRange(location: selected.location, length: selected.length)
     }
 
     private static func focusedElement(pid: pid_t) -> AXUIElement? {

@@ -3,19 +3,20 @@ import Testing
 @testable import Untyped
 
 private func mode(
-    _ route: RecordingRoute, app: String? = nil, target: String? = nil,
+    _ route: RecordingRoute, app: String? = nil, target: String? = nil, selection: Bool = false,
     _ change: (inout AppConfig) -> Void = { _ in }
 ) -> RecordingMode {
     var config = AppConfig.defaultConfig
     change(&config)
-    return resolve(route, ModeSettings(config), app: app, target: target)
+    return resolve(route, ModeSettings(config), app: app, target: target, selection: selection)
 }
 
 private func resolve(
-    _ route: RecordingRoute, _ settings: ModeSettings, app: String? = nil, target: String? = nil
+    _ route: RecordingRoute, _ settings: ModeSettings, app: String? = nil, target: String? = nil, selection: Bool = false
 ) -> RecordingMode {
     ModeResolver.resolve(
-        context: RecordingContext(route: route, frontmostAppID: app, targetAppID: target), settings: settings
+        context: RecordingContext(route: route, frontmostAppID: app, targetAppID: target, hasSelection: selection),
+        settings: settings
     )
 }
 
@@ -172,5 +173,20 @@ struct RecordingModeTests {
         #expect(quiet.commandRules == nil)
         #expect(!quiet.needsRawTranscript)
         #expect(quiet.command(for: "보내") == nil)
+    }
+
+    @Test func editKeyRewritesWhenTextIsSelected() {
+        let rewrite = mode(.edit, selection: true)
+        #expect(rewrite.task == .rewrite)
+        #expect(rewrite.label == "AI 수정 · 선택한 글")
+        #expect(rewrite.requiresLLM && rewrite.acceptsCommands && !rewrite.permitsAutomaticReturn)
+        #expect(rewrite.command(for: "보내") == .rewrite("보내"))
+        #expect(rewrite.prompt == mode(.edit).prompt)
+        #expect(mode(.edit).task == .edit)
+    }
+
+    @Test(arguments: [RecordingRoute.frontmost, .targetApp, .literal, .translate])
+    func otherKeysIgnoreTheSelection(route: RecordingRoute) {
+        #expect(mode(route, selection: true) == mode(route))
     }
 }
