@@ -36,6 +36,13 @@ actor Transcriber {
         return format
     }
 
+    /// 이 포맷의 녹음을 변환 없이 받을 수 있는지. 한국어 모델이 없으면 false다.
+    static func accepts(_ format: AVAudioFormat) async -> Bool {
+        guard let target = try? await targetAudioFormat() else { return false }
+        return target.commonFormat == format.commonFormat && target.sampleRate == format.sampleRate
+            && target.channelCount == format.channelCount
+    }
+
     /// `onPreview`를 주면 듣는 동안 잠정 전사(확정 + 잠정)를 갱신될 때마다 보낸다. 어느 스레드에서
     /// 불릴지 정해져 있지 않으므로 받는 쪽이 자기 격리로 옮긴다. `finish()`가 시작되면 더 오지 않는다.
     func begin(

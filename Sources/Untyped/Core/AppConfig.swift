@@ -9,7 +9,8 @@ enum TranscriptionBackend: String, Codable, CaseIterable, Sendable {
     case llmAudio = "llm_audio"
     /// STT만 — SpeechAnalyzer 전사를 다듬지 않고 그대로 넣는다. 다듬기 서버가 필요 없다.
     case appleOnly = "apple_only"
-    /// 2단계 — 녹음을 외부 STT 서버로 전사한 뒤 LLM이 텍스트를 다듬는다. SpeechAnalyzer는 쓰지 않는다.
+    /// 2단계 — 녹음을 외부 STT 서버로 전사한 뒤 LLM이 텍스트를 다듬는다. SpeechAnalyzer는
+    /// 말소리가 있었는지 판단하는 데만 쓴다.
     case externalSTT = "external_stt"
 
     /// LLM이 텍스트를 만드는 경로인지. 예열, 메뉴의 서버 안내, 다듬기 요청이 모두 이 값으로 갈린다.
@@ -86,6 +87,8 @@ struct AppConfig: Codable, Equatable, Sendable {
     var speechBaseURL: URL? = nil
     var speechModel: String = ""
     var speechAPIKey: String = ""
+    /// 말하는 동안 외부 STT가 알아들은 글자를 보여줄지. 같은 녹음을 여러 번 보내므로 요금을 내는 서버에서는 끌 수 있다.
+    var speechPreviewEnabled: Bool = true
     /// 키를 누를 때 다듬기 서버를 예열할지(health 확인 뒤 필요하면 1토큰 요청). 모델이 항상
     /// 올라와 있는 서버에서는 녹음 시작과 겹치는 요청이 부하만 되므로 끌 수 있다.
     var warmUpEnabled: Bool = true
@@ -123,6 +126,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         case speechBaseURL = "speech_base_url"
         case speechModel = "speech_model"
         case speechAPIKey = "speech_api_key"
+        case speechPreviewEnabled = "speech_preview_enabled"
         case warmUpEnabled = "warm_up_enabled"
         case keepAliveEnabled = "keep_alive_enabled"
         case keepAliveInterval = "keep_alive_interval_minutes"
@@ -288,6 +292,8 @@ extension AppConfig {
         speechBaseURL = try? container.decodeIfPresent(URL.self, forKey: .speechBaseURL)
         speechModel = (try? container.decodeIfPresent(String.self, forKey: .speechModel)) ?? ""
         speechAPIKey = (try? container.decodeIfPresent(String.self, forKey: .speechAPIKey)) ?? ""
+        speechPreviewEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .speechPreviewEnabled))
+            ?? Self.defaultConfig.speechPreviewEnabled
         warmUpEnabled = try container.decodeIfPresent(Bool.self, forKey: .warmUpEnabled)
             ?? Self.defaultConfig.warmUpEnabled
         keepAliveEnabled = try container.decodeIfPresent(Bool.self, forKey: .keepAliveEnabled)

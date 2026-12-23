@@ -30,11 +30,13 @@ final class Coordinator {
     /// 설정이 켜져 있으면 주기적으로 모델을 건드려 서버의 유휴 TTL을 새로 시작한다.
     private let keepAlive = KeepAlive()
     private var capture: AudioCapture?
-    /// 녹음을 받는 쪽. 설정의 전사 방식에 따라 둘 중 하나만 있다.
+    /// 녹음을 받는 쪽. 설정의 전사 방식에 따라 셋 중 하나만 있다.
     private var transcriber: Transcriber?
     private var recorder: AudioRecorder?
-    /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)와 녹음을 보내는 두 경로(LLM 오디오·
-    /// 외부 STT)는 각각 싱크가 같아 어느 싱크가 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
+    private var externalRecording: ExternalRecording?
+    private let escape = EscapeMonitor()
+    /// 이번 녹음이 시작될 때의 전사 방식. Apple 두 경로(다듬기 있음·없음)는 싱크가 같아 어느 싱크가
+    /// 살아 있는지만으로는 가릴 수 없고, 녹음 중에 설정이 바뀌어도 이 녹음은 시작한 쪽을 따라야 한다.
     private var captureBackend: TranscriptionBackend = .apple
     /// 이번 녹음을 시작할 때의 프롬프트·앱별 말투·명령 규칙과 그것으로 정한 처리 방식. 녹음 중 저장한 프롬프트와
     /// 규칙은 다음 녹음부터 적용된다. 서버·모델·제한 시간·Return은 여기 없고 녹음을 마친 뒤 config에서 읽는다.
@@ -78,6 +80,7 @@ final class Coordinator {
     func start() {
         guard !started else { return }
         started = true
+        escape.onCancel = { [weak self] in self?.cancelCapture() }
         rebuildHotkeys()
         restartAvailabilityPoll()
         restartKeepAlive()
@@ -194,6 +197,7 @@ final class Coordinator {
             captureSettings = ModeSettings(config)
             configureCaptureIntent(route)
             overlay.show(status: .listening(mode: captureMode.label))
+            escape.start()
             // 키를 누르는 순간 다듬기 서버를 깨운다. 말하는 동안 모델 로드와 프리픽스
             // 캐시가 끝나 있어야 전사 직후 바로 다듬을 수 있다. 결과는 기다리지 않는다.
             // 서버가 모델이 이미 올라와 있다고 답하면(oMLX /health) 1토큰 요청도 보내지 않는다 —
@@ -231,10 +235,9 @@ final class Coordinator {
                 overlay.show(status: .listening(mode: captureMode.label))
             }
         case .discardCapture:
-            let session = captureSession
-            let notice = rejectedPromotion ?? "녹음 취소됨"
-            Task { await discardProvisionalCapture(session: session, notice: notice) }
+            discardCapture(notice: rejectedPromotion ?? "녹음 취소됨")
         case .stopCaptureAndProcess(let route):
+            escape.stop()
             overlay.show(status: .refining)
             Task { await finishAndInsert(destination: route.destination) }
         case .none:
@@ -242,14 +245,29 @@ final class Coordinator {
         }
     }
 
+    private func cancelCapture() {
+        let (next, effect) = cancelRecording(state)
+        guard effect == .discardCapture else { return }
+        state = next
+        discardCapture(notice: "녹음 취소됨")
+    }
+
+    private func discardCapture(notice: String) {
+        escape.stop()
+        let session = captureSession
+        Task { await discardProvisionalCapture(session: session, notice: notice) }
+    }
+
     private func discardProvisionalCapture(session: Int, notice: String) async {
         guard captureSession == session else { return }
+        await externalRecording?.stopPreview()
         await captureSetup?.value
         guard captureSession == session else { return }
         await capture?.stop()
         await muter.unmute()
         if let transcriber { _ = try? await transcriber.finish() }
         if let recorder { _ = await recorder.finish() }
+        if let externalRecording { _ = await externalRecording.finish() }
         guard captureSession == session else { return }
         reset()
         overlay.showNotice(notice)
@@ -310,15 +328,27 @@ final class Coordinator {
             switch backend {
             case .apple, .appleOnly:
                 let newTranscriber = Transcriber()
-                // 미리보기는 이 경로에만 있다 — LLM 오디오와 외부 STT는 녹음을 마친 뒤 통째로 보내 중간 결과가 없다.
                 try await newTranscriber.begin(inputSequence: stream) { [weak self] text in
                     Task { @MainActor in self?.showPreview(text, from: session) }
                 }
                 transcriber = newTranscriber
-            case .llmAudio, .externalSTT:
+            case .llmAudio:
+                // 이 경로에는 미리보기가 없다 — 녹음을 마친 뒤 통째로 보내 중간 결과가 없다.
                 let newRecorder = AudioRecorder()
                 await newRecorder.begin(inputSequence: stream)
                 recorder = newRecorder
+            case .externalSTT:
+                let recording = ExternalRecording(
+                    detector: await Transcriber.accepts(AudioRecorder.format) ? Transcriber() : nil
+                )
+                let speech = config.speechPreviewEnabled ? ExternalTranscriber(server: config.speechServer) : nil
+                // 준비하는 사이 키를 떼도 미리보기를 멈출 수 있게 먼저 둔다.
+                externalRecording = recording
+                await recording.begin(
+                    inputSequence: stream, previewSpeech: state.isListening ? speech : nil
+                ) { [weak self] text in
+                    Task { @MainActor in self?.showPreview(text, from: session) }
+                }
             }
             capture = newCapture
             // 마이크와 분석기가 먼저 돌기 시작한 뒤에 음소거한다. 탭과 aggregate device를
@@ -345,6 +375,7 @@ final class Coordinator {
     private func finishAndInsert(destination: InsertDestination) async {
         // reset() 뒤 원인 확인을 기다리는 동안 다음 녹음이 captureMode를 바꿀 수 있어 먼저 잡아 둔다.
         let mode = captureMode
+        await externalRecording?.stopPreview()
         // 짧게 눌렀다 떼면 beginCapture()의 네 번의 await(포맷 조회, 마이크 시작,
         // 분석기 시작, 음소거)가 아직 안 끝난 채로 여기 먼저 도착할 수 있다. 기다리지
         // 않으면 아래 가드가 capture/transcriber를 nil로 보고 "설정 실패"로
@@ -379,14 +410,28 @@ final class Coordinator {
         } else if let recorder {
             let wav = await recorder.finish()
             guard !wav.isEmpty else { reset(); return }
-            let isExternalSTT = captureBackend == .externalSTT
-            timeout = isExternalSTT ? refineTimeout(for: recorded, base: base) : audioRefineTimeout(for: recorded, base: base)
-            let executor = ModeExecutor(mode: mode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout)
-            execution = isExternalSTT
-                ? await executor.run(
-                    wav: wav, speech: ExternalTranscriber(server: speechServer), speechTimeout: speechTimeout
-                )
-                : await executor.run(wav: wav)
+            timeout = audioRefineTimeout(for: recorded, base: base)
+            execution = await ModeExecutor(
+                mode: mode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+            ).run(wav: wav)
+        } else if let externalRecording {
+            let (wav, hasVoice) = await externalRecording.finish()
+            guard !wav.isEmpty else { reset(); return }
+            // 외부 모델은 무음에서도 말을 지어내므로 보내지 않는다.
+            guard hasVoice else {
+                reset()
+                overlay.showNotice("말소리 없음 — 삽입 안 함")
+                if config.logEnabled, let url = DictationLog.fileURL {
+                    appendLog(DictationLog.failureEntry(
+                        label: "말소리 없음", recorded: recorded, at: Date(), mode: mode.label
+                    ), to: url)
+                }
+                return
+            }
+            timeout = refineTimeout(for: recorded, base: base)
+            execution = await ModeExecutor(
+                mode: mode, refiner: refiner, audioRefiner: audioRefiner, timeout: timeout
+            ).run(wav: wav, speech: ExternalTranscriber(server: speechServer), speechTimeout: speechTimeout)
         } else {
             reset()
             return
@@ -629,6 +674,8 @@ final class Coordinator {
         capture = nil
         transcriber = nil
         recorder = nil
+        externalRecording = nil
+        escape.stop()
         captureSetup = nil
         level = 0
         overlay.hide()

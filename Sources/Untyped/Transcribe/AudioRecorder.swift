@@ -36,6 +36,11 @@ actor AudioRecorder {
         pcm.append(UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength)))
     }
 
+    /// 녹음 중에 처음부터 지금까지를 WAV로 준다. 쌓인 녹음은 그대로 둔다. 아직 소리가 없으면 빈 Data다.
+    func snapshot() -> Data {
+        pcm.isEmpty ? Data() : WAVFile.data(pcm16: pcm, sampleRate: Int(Self.format.sampleRate))
+    }
+
     /// 입력 스트림이 닫힌 뒤 호출한다. 버퍼가 하나도 없었으면 빈 Data — 헤더만 있는 파일을
     /// 보내지 않도록 호출자가 그 경우를 가려낸다.
     func finish() async -> Data {

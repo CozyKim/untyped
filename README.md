@@ -87,7 +87,7 @@ The menu-bar mic icon shows state: idle, listening, refining.
 | **Tap** (< 250 ms) | Starts toggle recording; tap again to stop (can be disabled) |
 | **Send-to-app key** (optional second key) | Same hold/tap, but the result goes into a configured app: switch to it → paste → switch back. Shows a notice and does not start recording if that app is not running |
 
-A floating waveform appears at the bottom of the screen while listening and turns into a spinner while refining. With the two-step (Apple) backend, the words recognised so far appear under the waveform as you speak (last two lines) — a fast, tentative transcript that can differ from the final one; it disappears when you release the key and is never inserted or logged. The one-step (LLM audio) and external STT backends have no interim transcript, so nothing is shown there. If the raw transcript was inserted instead of a refined one, a notice explains why for 2.5 s — e.g. *다듬기 시간 초과 — 원본 삽입* (refinement timed out — raw inserted).
+A floating waveform appears at the bottom of the screen while listening and turns into a spinner while refining. With the two-step (Apple) backend, the words recognised so far appear under the waveform as you speak (last two lines) — a fast, tentative transcript that can differ from the final one; it disappears when you release the key and is never inserted or logged. With external STT, you see what that model has recognised so far (see [External STT](#external-stt)). The one-step (LLM audio) backend has no interim transcript, so nothing is shown there. Press Esc while listening to throw the recording away; that Esc never reaches the front app, though an app with secure keyboard entry on may keep it from being caught. If the raw transcript was inserted instead of a refined one, a notice explains why for 2.5 s — e.g. *다듬기 시간 초과 — 원본 삽입* (refinement timed out — raw inserted).
 
 ### Voice editing and submission
 
@@ -152,10 +152,11 @@ Menu → **설정…** (Settings). Changes apply on **저장** (Save) without re
 | 음성 인식 모델 | `speech_model` | `""` | Model name for `external_stt`; required for that path |
 | 음성 인식 서버 주소 | `speech_base_url` | *(none = the refinement server)* | URL up to `/audio/transcriptions`, e.g. `http://127.0.0.1:8000/v1` |
 | 음성 인식 API 키 | `speech_api_key` | `""` | When empty, the refinement server's key is used only if the address is the same; a different address never receives it |
+| 말하는 동안 인식한 글자 보기 | `speech_preview_enabled` | `true` | Show what `external_stt` has recognised while you speak; sends the same audio more than once |
 | 받아쓰기 기록 | `log_enabled` | `true` | see [Logs](#logs) |
 | 로그인할 때 자동으로 시작 | *(not in the file)* | off | macOS login item (`SMAppService`); the system owns the state, so it also appears under System Settings › General › Login Items |
 
-<a name="external-stt"></a>External STT (`external_stt`): the recording (16 kHz mono WAV) is sent to an OpenAI-compatible `POST /audio/transcriptions`; refinement, translation and voice commands then work exactly as they do on an Apple transcript. The language is fixed to Korean (`ko`). Any local server (e.g. oMLX with a speech-to-text model) or cloud service offering this API works; pointing it at a remote server sends your recordings off the Mac. The timeout is *다듬기 대기 시간* + recording length. If transcription fails, nothing is inserted — it does not silently fall back to Apple — and the notice/log say why. Warm-up and Keep Alive only touch the refinement model, so the first request can time out if the server has unloaded the STT model.
+<a name="external-stt"></a>External STT (`external_stt`): the recording (16 kHz mono WAV) is sent to an OpenAI-compatible `POST /audio/transcriptions`; refinement, translation and voice commands then work exactly as they do on an Apple transcript. The language is fixed to Korean (`ko`). Any local server (e.g. oMLX with a speech-to-text model) or cloud service offering this API works; pointing it at a remote server sends your recordings off the Mac. The timeout is *다듬기 대기 시간* + recording length. If transcription fails, nothing is inserted — it does not silently fall back to Apple — and the notice/log say why. Whether you actually spoke is decided first by Apple's on-device recognizer: external models can make up words such as "네." out of silence, so a recording without speech is not sent and the notice says *말소리 없음*. If that check is unavailable (no Korean Apple model), the recording is sent anyway and no live words are shown. While you speak, everything recorded so far is sent once a second, only when new speech was heard, to show the recognised words. If the server keeps processing a dropped request, a preview still running at key-up delays the final transcript by that much. The inserted text always comes from transcribing the whole recording after key-up. Warm-up and Keep Alive only touch the refinement model, so the first request can time out if the server has unloaded the STT model.
 
 The system prompt is edited in place with a "기본값으로 되돌리기" (reset) button. The few-shot examples are viewable in Settings but live in code: `Sources/Untyped/Refine/RefinementPrompt.swift`.
 </details>
@@ -244,12 +245,15 @@ Sources/Untyped/
               DictationLog.swift       dictation.log
   Input/      HotkeyKey.swift          the 8 standalone modifier keys and event matching
               HotkeyMonitor.swift      flagsChanged → TriggerEvent
+              KeyEventTap.swift        event tap that sees keys before the front app
+              EscapeMonitor.swift      Esc cancels a recording
               AudioCapture.swift       AVAudioEngine → audio stream + level
               AudioLevel.swift         RMS
               SystemAudioMuter.swift   mutes other apps' output while recording
   Transcribe/ Transcriber.swift        SpeechAnalyzer → String
               AudioRecorder.swift      PCM buffers → WAV bytes (for `llm_audio` and `external_stt`)
               ExternalTranscriber.swift   WAV bytes → OpenAI-compatible transcription API → String
+              ExternalRecording.swift  recording for external STT — speech check and live preview
   Refine/     TextRefiner.swift        protocols, fallback policy, timeouts
               LLMHealth.swift          parse origin/health — skip warm-up when a model is loaded
               KeepAlive.swift          interval choices + the loop that touches the model so its idle TTL restarts
