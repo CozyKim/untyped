@@ -45,16 +45,16 @@ import Testing
     #expect(text.contains("사전에 없는 말은 손대지 않는다"))
 }
 
-@Test func eightFewShotPairsPrecedeTheInput() {
+@Test func tenFewShotPairsPrecedeTheInput() {
     let messages = RefinementPrompt.messages(
         for: "원문", prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: RefinementPrompt.examples)
     )
-    // system 1 + (user, assistant) * 8 + user 1 = 18
-    #expect(messages.count == 18)
+    // system 1 + (user, assistant) * 10 + user 1 = 22
+    #expect(messages.count == 22)
     #expect(messages.last?.role == "user")
     #expect(messages.last?.content == "원문")
     let shots = messages.dropFirst().dropLast()
-    #expect(shots.count == 16)
+    #expect(shots.count == 20)
     for (index, message) in shots.enumerated() {
         #expect(message.role == (index % 2 == 0 ? "user" : "assistant"))
     }
@@ -77,6 +77,10 @@ import Testing
     #expect(messages[14].content.contains("test coverage부터"))  // pair 7 assistant
     #expect(messages[15].content.contains("그 다 다이얼"))  // pair 8 user
     #expect(messages[16].content.contains("다이어그램으로"))  // pair 8 assistant
+    #expect(messages[17].content.contains("부서에서 보낸 메일"))  // pair 9 user
+    #expect(messages[18].content.contains("본사에서 보낸 메일"))  // pair 9 assistant
+    #expect(messages[19].content.contains("자동화로 교체하는 게 아니라"))  // pair 10 user
+    #expect(messages[20].content.contains("아니야?"))  // pair 10 assistant
 }
 
 @Test func systemMessageIsExactlyTheGivenPromptEveryTime() {
@@ -95,7 +99,7 @@ import Testing
     )
     #expect(messages.first?.role == "system")
     #expect(messages.first?.content == "받아쓰기 원문을 영어로 번역한다.")
-    #expect(messages.count == 18)
+    #expect(messages.count == 22)
     #expect(messages.last?.content == "원문")
 }
 
@@ -120,7 +124,7 @@ import Testing
     let messages = RefinementPrompt.messages(
         for: "원문", prompt: PromptSpec(system: RefinementPrompt.defaultSystemPrompt, examples: RefinementPrompt.examples)
     )
-    #expect(RefinementPrompt.examples.count == 8)
+    #expect(RefinementPrompt.examples.count == 10)
     for (index, example) in RefinementPrompt.examples.enumerated() {
         #expect(messages[1 + index * 2].content == example.input)
         #expect(messages[2 + index * 2].content == example.output)
