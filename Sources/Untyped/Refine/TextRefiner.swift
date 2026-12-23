@@ -41,6 +41,12 @@ func audioRefineTimeout(for recorded: Duration, base: Duration) -> Duration {
     base + recorded
 }
 
+/// 선택한 글을 다시 쓸 때의 타임아웃. 짧은 지시로 긴 글을 고칠 수 있어 녹음 길이만으로는 모자란다.
+/// 글자당 0.02초는 로컬 E4B 모델에서 잰 0.006초의 세 배가 넘는다.
+func rewriteTimeout(base: Duration, selectedLength: Int) -> Duration {
+    base + .milliseconds(20 * selectedLength)
+}
+
 /// 원본 전사를 넣게 된 이유. 오버레이 알림과 로그가 같은 문구를 쓴다.
 /// 오디오를 한 요청으로 다듬다 실패한 이유로도 쓴다 — 같은 서버에 같은 방식으로 묻기 때문에
 /// 실패의 종류가 같다. 다만 그때는 넣을 원본이 없어 "원본 삽입" 대신 "삽입 안 함"이 된다.
